@@ -1,0 +1,169 @@
+/* ==========================================================================
+   Dominó Mexicano — Design Tokens
+   Direction: Warm Artisan Tabletop × Precision Camera Viewfinder
+   ========================================================================== */
+
+:root {
+  /* --- Surface & Ground Palette (Deep Espresso / Dark Walnut) --- */
+  --bg-canvas: #141210;
+  --bg-surface: #1D1A16;
+  --bg-elevated: #27231E;
+  --bg-elevated-hover: #312C25;
+  --bg-glass: rgba(20, 18, 16, 0.72);
+  --bg-glass-strong: rgba(24, 21, 17, 0.88);
+  --bg-glass-light: rgba(245, 239, 228, 0.08);
+  --bg-scrim: rgba(10, 9, 7, 0.64);
+
+  /* --- Warm Ivory Typography & Ink --- */
+  --text-primary: #F5EFE4;
+  --text-secondary: #C5B9A6;
+  --text-muted: #8E8272;
+  --text-inverse: #141210;
+
+  /* --- Hairline Borders --- */
+  --border-subtle: rgba(245, 239, 228, 0.08);
+  --border-default: rgba(245, 239, 228, 0.14);
+  --border-strong: rgba(245, 239, 228, 0.24);
+  --border-gold: rgba(217, 168, 78, 0.42);
+  --border-ember: rgba(212, 96, 60, 0.45);
+  --border-sage: rgba(78, 159, 120, 0.42);
+
+  /* --- Brand & Semantic Accents --- */
+  --accent-ember: #D4603C;
+  --accent-ember-hover: #E3724F;
+  --accent-ember-soft: rgba(212, 96, 60, 0.18);
+
+  /* Antique Brass / Gold — Reserved for the special 0|0 = 60 pts rule */
+  --accent-gold: #D9A84E;
+  --accent-gold-hover: #E6BC6B;
+  --accent-gold-soft: rgba(217, 168, 78, 0.16);
+
+  /* Sage Emerald — Confident live detection lock */
+  --accent-sage: #4E9F78;
+  --accent-sage-soft: rgba(78, 159, 120, 0.18);
+
+  /* Warm Amber — Uncertain read / low light warning */
+  --accent-amber: #E5A04B;
+  --accent-amber-soft: rgba(229, 160, 75, 0.18);
+
+  /* Soft Crimson — Errors / destructive actions */
+  --accent-crimson: #D15B54;
+  --accent-crimson-hover: #DF6F68;
+  --accent-crimson-soft: rgba(209, 91, 84, 0.18);
+
+  /* --- Porcelain Domino Face Tokens (for .mini-domino preview) --- */
+  --domino-ivory: #F5EFE4;
+  --domino-ivory-edge: #DED3BF;
+  --domino-groove: #2B241E;
+  --domino-pin: #C79A43;
+  --domino-pin-highlight: #F1D38A;
+
+  /* Authentic Mexican Train Double-12 color-coded pip palette */
+  --pip-0: transparent;
+  --pip-1: #2D5E8E;
+  --pip-2: #2E7D4F;
+  --pip-3: #C0392B;
+  --pip-4: #6D4C41;
+  --pip-5: #D4603C;
+  --pip-6: #C48F14;
+  --pip-7: #7B3F61;
+  --pip-8: #1E7A74;
+  --pip-9: #2C3E50;
+  --pip-10: #A83254;
+  --pip-11: #4D6B2A;
+  --pip-12: #1F4B99;
+
+  /* --- Typography --- */
+  --font-display: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --text-xs: 0.75rem;      /* 12px */
+  --text-sm: 0.875rem;     /* 14px */
+  --text-base: 1rem;       /* 16px */
+  --text-lg: 1.125rem;     /* 18px */
+  --text-xl: 1.375rem;     /* 22px */
+  --text-2xl: 1.75rem;     /* 28px */
+  --text-3xl: 2.25rem;     /* 36px */
+  --text-hero: clamp(2.5rem, 11vw, 3.6rem);
+
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+
+  --leading-tight: 1.05;
+  --leading-snug: 1.25;
+  --leading-normal: 1.5;
+
+  --tracking-tight: -0.03em;
+  --tracking-normal: 0;
+  --tracking-wide: 0.04em;
+  --tracking-wider: 0.08em;
+
+  /* --- Spacing Scale (4px base) --- */
+  --space-1: 0.25rem;   /* 4px */
+  --space-2: 0.5rem;    /* 8px */
+  --space-3: 0.75rem;   /* 12px */
+  --space-4: 1rem;      /* 16px */
+  --space-5: 1.25rem;   /* 20px */
+  --space-6: 1.5rem;    /* 24px */
+  --space-8: 2rem;      /* 32px */
+  --space-10: 2.5rem;   /* 40px */
+  --space-12: 3rem;     /* 48px */
+
+  /* --- Touch Targets --- */
+  --tap-min: 44px;
+
+  /* --- Border Radii --- */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 26px;
+  --radius-2xl: 32px;
+  --radius-pill: 9999px;
+
+  /* --- Elevation & Shadows (Warm Espresso Umber) --- */
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.42), 0 1px 0 rgba(245, 239, 228, 0.05) inset;
+  --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.56), 0 1px 0 rgba(245, 239, 228, 0.08) inset;
+  --shadow-dock: 0 12px 40px rgba(0, 0, 0, 0.6), 0 1px 0 rgba(245, 239, 228, 0.1) inset;
+  --shadow-ember: 0 8px 24px rgba(212, 96, 60, 0.34);
+  --shadow-gold: 0 0 0 1px rgba(217, 168, 78, 0.38), 0 8px 28px rgba(217, 168, 78, 0.18);
+  --shadow-domino: 0 2px 6px rgba(0, 0, 0, 0.42), 0 1px 0 rgba(255, 255, 255, 0.85) inset, 0 -2px 0 #D8CCB5 inset;
+
+  /* --- Glass Blur --- */
+  --blur-sm: blur(10px);
+  --blur-md: blur(16px);
+  --blur-lg: blur(24px);
+
+  /* --- Z-Index Layers --- */
+  --z-video: 1;
+  --z-canvas: 2;
+  --z-frame: 5;
+  --z-hud: 15;
+  --z-dock: 20;
+  --z-backdrop: 40;
+  --z-sheet: 50;
+  --z-welcome: 60;
+  --z-toast: 80;
+
+  /* --- Transitions & Motion --- */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.36, 0.64, 1);
+  --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
+
+  --dur-fast: 140ms;
+  --dur-normal: 240ms;
+  --dur-slow: 380ms;
+
+  /* --- Safe Area Insets --- */
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+
+  /* --- Desktop Frame Constraint --- */
+  --stage-max-width: 560px;
+}
