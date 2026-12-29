@@ -1,25 +1,20 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type MouseEvent as ReactMouseEvent,
-} from 'react';
-import { Pause, RefreshCw, Sparkles } from 'lucide-react';
-import {
-  DEMO_SCENARIOS,
-  VisionPipeline,
-  renderDemoScene,
-  scoreTile,
-  summarizeTiles,
-  type DetectedTile,
-  type DetectionFrame,
-  type Point,
-  type VisionConfig,
-} from './vision';
+  Camera,
+  CameraOff,
+  Flashlight,
+  FlashlightOff,
+  Plus,
+  RotateCcw,
+  Scan,
+  Sparkles,
+  Star,
+} from 'lucide-react';
+import { GameSummaryModal } from './components/GameSummaryModal';
+import { TileSheet } from './components/TileSheet';
+import { ToastContainer, ToastMessage, ToastVariant } from './components/ToastContainer';
 import { useCamera } from './hooks/useCamera';
-import { useStorage } from './hooks/useStorage';
+import { MAX_ROUNDS, useGameStorage } from './hooks/useStorage';
 import {
   feedbackClear,
   feedbackError,
@@ -28,410 +23,246 @@ import {
   feedbackTap,
   unlockAudio,
 } from './utils/audioHaptics';
-import { TopBar, type HudStatusKind } from './components/TopBar';
-import { ScoreDock } from './components/ScoreDock';
-import { TileSheet } from './components/TileSheet';
-import { HistorySheet } from './components/HistorySheet';
-import { SettingsSheet } from './components/SettingsSheet';
-import { WelcomeOverlay } from './components/WelcomeOverlay';
-import { ToastContainer, type ToastMessage, type ToastVariant } from './components/ToastContainer';
+import {
+  DEFAULT_RULE_CONFIG,
+  DEFAULT_VISION_CONFIG,
+  DetectionFrame,
+  DetectedTile,
+  Point,
+  detectFrame,
+  drawOverlay,
+  scoreTile,
+  summarizeTiles,
+} from './vision';
 
-type AppMode = 'welcome' | 'camera' | 'demo';
-type ActiveSheet = null | 'tiles' | 'history' | 'settings';
+const OPTIMAL_RULES = DEFAULT_RULE_CONFIG; // Duplo branco (0 | 0) = 60 pontos
+const OPTIMAL_VISION = {
+  ...DEFAULT_VISION_CONFIG,
+  sensitivity: 0.5,
+  maxProcessingWidth: 1024,
+  showDebugPipDots: true,
+};
+
+const FEEDBACK_OPTS = { soundEnabled: true, hapticEnabled: true };
+
+interface AutoTileSnapshot {
+  sideA: number;
+  sideB: number;
+  isUncertain: boolean;
+  confidence: number;
+}
 
 interface CoverTransform {
-  srcW: number;
-  srcH: number;
-  stageW: number;
-  stageH: number;
-  scale: number;
+  drawW: number;
+  drawH: number;
   offsetX: number;
   offsetY: number;
-  mirrored: boolean;
+  scaleX: number;
+  scaleY: number;
 }
 
 function computeCoverTransform(
   srcW: number,
   srcH: number,
-  stageW: number,
-  stageH: number,
-  mirrored: boolean
+  dstW: number,
+  dstH: number
 ): CoverTransform {
   const safeSrcW = Math.max(1, srcW);
   const safeSrcH = Math.max(1, srcH);
-  const scale = Math.max(stageW / safeSrcW, stageH / safeSrcH);
-  const renderedW = safeSrcW * scale;
-  const renderedH = safeSrcH * scale;
+  const safeDstW = Math.max(1, dstW);
+  const safeDstH = Math.max(1, dstH);
+
+  const scale = Math.max(safeDstW / safeSrcW, safeDstH / safeSrcH);
+  const drawW = safeSrcW * scale;
+  const drawH = safeSrcH * scale;
+  const offsetX = (safeDstW - drawW) * 0.5;
+  const offsetY = (safeDstH - drawH) * 0.5;
+
   return {
-    srcW: safeSrcW,
-    srcH: safeSrcH,
-    stageW,
-    stageH,
-    scale,
-    offsetX: (stageW - renderedW) * 0.5,
-    offsetY: (stageH - renderedH) * 0.5,
-    mirrored,
+    drawW,
+    drawH,
+    offsetX,
+    offsetY,
+    scaleX: drawW / safeSrcW,
+    scaleY: drawH / safeSrcH,
   };
-}
-
-function projectFramePoint(
-  p: Point,
-  frameW: number,
-  frameH: number,
-  t: CoverTransform
-): Point {
-  const srcX = frameW > 0 ? p.x * (t.srcW / frameW) : p.x;
-  const srcY = frameH > 0 ? p.y * (t.srcH / frameH) : p.y;
-  const rawX = t.offsetX + srcX * t.scale;
-  const rawY = t.offsetY + srcY * t.scale;
-  return {
-    x: t.mirrored ? t.stageW - rawX : rawX,
-    y: rawY,
-  };
-}
-
-function traceRoundedRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number
-): void {
-  const rad = Math.min(r, w * 0.5, h * 0.5);
-  ctx.beginPath();
-  ctx.moveTo(x + rad, y);
-  ctx.lineTo(x + w - rad, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
-  ctx.lineTo(x + w, y + h - rad);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
-  ctx.lineTo(x + rad, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
-  ctx.lineTo(x, y + rad);
-  ctx.quadraticCurveTo(x, y, x + rad, y);
-  ctx.closePath();
-}
-
-interface StageOverlayOptions {
-  showPipDots: boolean;
-  selectedTileId: number | null;
-  doubleBlankWorth60: boolean;
-}
-
-/**
- * Renderiza o overlay AR nítido em HiDPI (DPR) alinhado pixel a pixel com
- * `object-fit: cover` e espelhamento da câmera frontal.
- */
-function renderStageOverlay(
-  ctx: CanvasRenderingContext2D,
-  frame: DetectionFrame,
-  dpr: number,
-  transform: CoverTransform,
-  options: StageOverlayOptions
-): void {
-  const { stageW, stageH } = transform;
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, stageW, stageH);
-
-  const rules = { doubleBlankWorth60: options.doubleBlankWorth60 };
-
-  for (let i = 0; i < frame.tiles.length; i++) {
-    const tile = frame.tiles[i];
-    const scored = scoreTile(tile.sideA, tile.sideB, rules);
-    const isGold = scored.isDoubleBlank && options.doubleBlankWorth60;
-    const isSelected =
-      options.selectedTileId !== null && tile.id === options.selectedTileId;
-
-    const corners = tile.corners.map((c) =>
-      projectFramePoint(c, frame.frameWidth, frame.frameHeight, transform)
-    );
-    const center = projectFramePoint(
-      tile.center,
-      frame.frameWidth,
-      frame.frameHeight,
-      transform
-    );
-
-    const dxW = corners[1].x - corners[0].x;
-    const dyW = corners[1].y - corners[0].y;
-    const dxH = corners[3].x - corners[0].x;
-    const dyH = corners[3].y - corners[0].y;
-    const boxW = Math.hypot(dxW, dyW);
-    const boxH = Math.hypot(dxH, dyH);
-    const angle = Math.atan2(dyW, dxW);
-
-    const strokeColor = isGold
-      ? '#D9A84E'
-      : tile.isUncertain && !tile.manualOverride
-        ? '#E5A04B'
-        : tile.manualOverride
-          ? '#7DD3FC'
-          : '#4E9F78';
-
-    const fillColor = isGold
-      ? 'rgba(217, 168, 78, 0.16)'
-      : tile.isUncertain && !tile.manualOverride
-        ? 'rgba(229, 160, 75, 0.12)'
-        : tile.manualOverride
-          ? 'rgba(125, 211, 252, 0.10)'
-          : 'rgba(78, 159, 120, 0.10)';
-
-    // Caixa orientada com cantos arredondados
-    ctx.save();
-    ctx.translate(center.x, center.y);
-    ctx.rotate(angle);
-
-    traceRoundedRect(
-      ctx,
-      -boxW * 0.5 - 2,
-      -boxH * 0.5 - 2,
-      boxW + 4,
-      boxH + 4,
-      Math.max(6, boxH * 0.14)
-    );
-    ctx.fillStyle = fillColor;
-    ctx.fill();
-
-    ctx.lineWidth = isSelected ? 3 : isGold ? 2.5 : 2;
-    ctx.strokeStyle = isSelected ? '#F5EFE4' : strokeColor;
-    if (tile.isUncertain && !tile.manualOverride && !isSelected) {
-      ctx.setLineDash([6, 4]);
-    }
-    ctx.shadowColor = strokeColor;
-    ctx.shadowBlur = isGold ? 14 : 6;
-    ctx.stroke();
-
-    if (isGold) {
-      ctx.setLineDash([]);
-      ctx.shadowBlur = 0;
-      ctx.lineWidth = 1.25;
-      ctx.strokeStyle = 'rgba(241, 211, 138, 0.85)';
-      traceRoundedRect(
-        ctx,
-        -boxW * 0.5 - 6,
-        -boxH * 0.5 - 6,
-        boxW + 12,
-        boxH + 12,
-        Math.max(8, boxH * 0.18)
-      );
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // Pontinhos sutis sobre cada pinta detectada
-    if (options.showPipDots && !tile.manualOverride) {
-      const dotR = Math.max(2.2, Math.min(4, boxH * 0.045));
-      ctx.fillStyle = tile.isUncertain ? '#FBBF24' : '#4E9F78';
-      ctx.strokeStyle = 'rgba(20, 18, 16, 0.85)';
-      ctx.lineWidth = 1;
-
-      const drawDots = (dots: Point[]) => {
-        for (let d = 0; d < dots.length; d++) {
-          const pt = projectFramePoint(
-            dots[d],
-            frame.frameWidth,
-            frame.frameHeight,
-            transform
-          );
-          ctx.beginPath();
-          ctx.arc(pt.x, pt.y, dotR, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-        }
-      };
-      drawDots(tile.pipDotsA);
-      drawDots(tile.pipDotsB);
-    }
-
-    // Rótulo flutuante reto com números tabulares
-    const labelText = isGold
-      ? `0|0 · ${scored.points} pts ★`
-      : tile.manualOverride
-        ? `${tile.sideA}|${tile.sideB} · ${scored.points} ✓`
-        : tile.isUncertain
-          ? `${tile.sideA}|${tile.sideB} ?`
-          : `${tile.sideA}|${tile.sideB} · ${scored.points}`;
-
-    const fontSize = Math.max(11, Math.min(13, Math.round(stageW * 0.028)));
-    ctx.font = `700 ${fontSize}px "JetBrains Mono", ui-monospace, monospace`;
-    const metrics = ctx.measureText(labelText);
-    const padX = Math.round(fontSize * 0.68);
-    const pillW = metrics.width + padX * 2;
-    const pillH = Math.round(fontSize * 1.85);
-
-    const minY = Math.min(...corners.map((c) => c.y));
-    const pillX = Math.max(8, Math.min(stageW - pillW - 8, center.x - pillW * 0.5));
-    const pillY = Math.max(8, Math.min(stageH - pillH - 8, minY - pillH - 7));
-
-    ctx.save();
-    traceRoundedRect(ctx, pillX, pillY, pillW, pillH, pillH * 0.5);
-    ctx.fillStyle = isGold
-      ? 'rgba(34, 24, 6, 0.94)'
-      : 'rgba(20, 18, 16, 0.88)';
-    ctx.fill();
-    ctx.lineWidth = isSelected ? 2 : 1.4;
-    ctx.strokeStyle = isSelected ? '#F5EFE4' : strokeColor;
-    ctx.stroke();
-
-    ctx.fillStyle = isGold
-      ? '#F1D38A'
-      : tile.isUncertain && !tile.manualOverride
-        ? '#FCD34D'
-        : '#F5EFE4';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(labelText, pillX + pillW * 0.5, pillY + pillH * 0.53);
-    ctx.restore();
-  }
 }
 
 function hitTestStageTile(
-  localX: number,
-  localY: number,
+  tapX: number,
+  tapY: number,
   frame: DetectionFrame,
-  transform: CoverTransform
+  stageW: number,
+  stageH: number,
+  mirrored: boolean
 ): DetectedTile | null {
-  const tapPadding = 12;
+  const t = computeCoverTransform(frame.frameWidth, frame.frameHeight, stageW, stageH);
+  const scale = 0.5 * (t.scaleX + t.scaleY);
 
-  for (let i = frame.tiles.length - 1; i >= 0; i--) {
-    const tile = frame.tiles[i];
-    const corners = tile.corners.map((c) =>
-      projectFramePoint(c, frame.frameWidth, frame.frameHeight, transform)
-    );
-    const center = projectFramePoint(
-      tile.center,
-      frame.frameWidth,
-      frame.frameHeight,
-      transform
-    );
+  let best: DetectedTile | null = null;
+  let bestDist = Infinity;
 
-    const dxW = corners[1].x - corners[0].x;
-    const dyW = corners[1].y - corners[0].y;
-    const dxH = corners[3].x - corners[0].x;
-    const dyH = corners[3].y - corners[0].y;
-    const halfW = Math.hypot(dxW, dyW) * 0.5 + tapPadding;
-    const halfH = Math.hypot(dxH, dyH) * 0.5 + tapPadding;
-    const angle = Math.atan2(dyW, dxW);
+  for (const tile of frame.tiles) {
+    const rawCx = t.offsetX + tile.center.x * t.scaleX;
+    const cx = mirrored ? stageW - rawCx : rawCx;
+    const cy = t.offsetY + tile.center.y * t.scaleY;
+    const angle = mirrored ? -tile.angle : tile.angle;
 
-    const rx = localX - center.x;
-    const ry = localY - center.y;
+    const dx = tapX - cx;
+    const dy = tapY - cy;
     const cos = Math.cos(-angle);
     const sin = Math.sin(-angle);
-    const lx = rx * cos - ry * sin;
-    const ly = rx * sin + ry * cos;
+    const localX = dx * cos - dy * sin;
+    const localY = dx * sin + dy * cos;
 
-    if (Math.abs(lx) <= halfW && Math.abs(ly) <= halfH) {
-      return tile;
+    const hw = tile.width * scale * 0.5 + 14;
+    const hh = tile.height * scale * 0.5 + 14;
+    if (Math.abs(localX) <= hw && Math.abs(localY) <= hh) {
+      const dist = Math.hypot(dx, dy);
+      if (dist < bestDist) {
+        bestDist = dist;
+        best = tile;
+      }
     }
   }
 
-  return null;
+  return best;
 }
 
-export default function App() {
-  const {
-    settings,
-    updateSetting,
-    resetSettings,
-    history,
-    addRound,
-    deleteRound,
-    clearHistory,
-    totalSavedScore,
-  } = useStorage();
+function paintAlignedOverlay(
+  overlayCanvas: HTMLCanvasElement,
+  frame: DetectionFrame | null,
+  stageW: number,
+  stageH: number,
+  selectedTileId: number | null,
+  mirrored: boolean
+): void {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const targetW = Math.max(1, Math.round(stageW * dpr));
+  const targetH = Math.max(1, Math.round(stageH * dpr));
 
-  const camera = useCamera({
-    initialFacingMode: 'environment',
-    idealWidth: 1280,
-    idealHeight: 720,
-    autoStart: false,
-  });
-
-  const [mode, setMode] = useState<AppMode>('welcome');
-  const [activeSheet, setActiveSheet] = useState<ActiveSheet>(null);
-  const [focusSaveAction, setFocusSaveAction] = useState(false);
-  const [isPaused, setIsPaused] = useState(false);
-  const [scenarioIndex, setScenarioIndex] = useState(0);
-  const [selectedTileId, setSelectedTileId] = useState<number | null>(null);
-  const [frame, setFrame] = useState<DetectionFrame | null>(null);
-  const [toasts, setToasts] = useState<ToastMessage[]>([]);
-
-  const stageRef = useRef<HTMLDivElement | null>(null);
-  const demoCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const pipelineRef = useRef<VisionPipeline | null>(null);
-  const stageSizeRef = useRef({ width: 560, height: 840, dpr: 1 });
-  const frameRef = useRef<DetectionFrame | null>(null);
-  const autoSnapshotsRef = useRef<
-    Map<
-      number,
-      {
-        sideA: number;
-        sideB: number;
-        isUncertain: boolean;
-        confidence: number;
-      }
-    >
-  >(new Map());
-  const demoTimeRef = useRef(0);
-  const lastRafTimeRef = useRef(0);
-  const lastLockSigRef = useRef('');
-  const lastLockAtRef = useRef(0);
-  const toastIdRef = useRef(0);
-  const toastTimersRef = useRef<Map<number, number>>(new Map());
-
-  if (!pipelineRef.current) {
-    pipelineRef.current = new VisionPipeline({ historyWindow: 7, maxMisses: 4 });
+  if (overlayCanvas.width !== targetW || overlayCanvas.height !== targetH) {
+    overlayCanvas.width = targetW;
+    overlayCanvas.height = targetH;
   }
 
-  // Refs sempre atualizadas para o loop requestAnimationFrame
-  const settingsRef = useRef(settings);
-  settingsRef.current = settings;
+  const ctx = overlayCanvas.getContext('2d');
+  if (!ctx) return;
 
-  const isPausedRef = useRef(isPaused);
-  isPausedRef.current = isPaused;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, targetW, targetH);
 
-  const scenarioRef = useRef(DEMO_SCENARIOS[scenarioIndex] ?? DEMO_SCENARIOS[0]);
-  scenarioRef.current = DEMO_SCENARIOS[scenarioIndex] ?? DEMO_SCENARIOS[0];
+  if (!frame || frame.frameWidth <= 0 || frame.frameHeight <= 0) return;
 
-  const selectedTileIdRef = useRef(selectedTileId);
-  selectedTileIdRef.current = selectedTileId;
+  const t = computeCoverTransform(frame.frameWidth, frame.frameHeight, targetW, targetH);
+  const projPt = (p: Point): Point => ({
+    x: mirrored
+      ? targetW - (t.offsetX + p.x * t.scaleX)
+      : t.offsetX + p.x * t.scaleX,
+    y: t.offsetY + p.y * t.scaleY,
+  });
 
-  const facingModeRef = useRef(camera.facingMode);
-  facingModeRef.current = camera.facingMode;
-
-  const feedbackOpts = useMemo(
-    () => ({
-      soundEnabled: settings.soundEnabled,
-      hapticEnabled: settings.hapticEnabled,
+  const projected: DetectionFrame = {
+    ...frame,
+    frameWidth: targetW,
+    frameHeight: targetH,
+    tiles: frame.tiles.map((tile) => {
+      const corners = tile.corners.map(projPt) as [Point, Point, Point, Point];
+      const dxW = corners[1].x - corners[0].x;
+      const dyW = corners[1].y - corners[0].y;
+      const dxH = corners[3].x - corners[0].x;
+      const dyH = corners[3].y - corners[0].y;
+      return {
+        ...tile,
+        center: projPt(tile.center),
+        width: Math.hypot(dxW, dyW),
+        height: Math.hypot(dxH, dyH),
+        angle: Math.atan2(dyW, dxW),
+        corners,
+        pipDotsA: tile.pipDotsA.map(projPt),
+        pipDotsB: tile.pipDotsB.map(projPt),
+      };
     }),
-    [settings.soundEnabled, settings.hapticEnabled]
-  );
+  };
 
-  const dismissToast = useCallback((id: number) => {
-    const timer = toastTimersRef.current.get(id);
-    if (timer !== undefined) {
-      window.clearTimeout(timer);
-      toastTimersRef.current.delete(id);
-    }
-    setToasts((prev) => prev.filter((t) => t.id !== id));
-  }, []);
+  drawOverlay(ctx, projected, {
+    showPipDots: true,
+    selectedTileId,
+  });
+}
+
+export function App() {
+  const game = useGameStorage();
+  const camera = useCamera({
+    initialFacingMode: 'environment',
+    idealWidth: 1920,
+    idealHeight: 1080,
+  });
+
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const frozenCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const autoSnapshotsRef = useRef<Map<number, AutoTileSnapshot>>(new Map());
+  const toastTimerMapRef = useRef<Map<number, number>>(new Map());
+  const toastIdRef = useRef(1);
+
+  const [isFrozen, setIsFrozen] = useState(false);
+  const [isCounting, setIsCounting] = useState(false);
+  const [frozenFrame, setFrozenFrame] = useState<DetectionFrame | null>(null);
+  const [selectedTileId, setSelectedTileId] = useState<number | null>(null);
+  const [isTileSheetOpen, setIsTileSheetOpen] = useState(false);
+  const [isSummaryOpen, setIsSummaryOpen] = useState(false);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const [scoreBump, setScoreBump] = useState(false);
+
+  const isMirrored = camera.facingMode === 'user';
 
   const showToast = useCallback(
-    (message: string, variant: ToastVariant = 'default', durationMs = 2800) => {
-      const id = ++toastIdRef.current;
-      setToasts((prev) => [...prev.slice(-2), { id, message, variant }]);
+    (message: string, variant: ToastVariant = 'default', durationMs = 2400) => {
+      const id = toastIdRef.current++;
+      setToasts((prev) => [...prev.slice(-1), { id, message, variant }]);
       const timer = window.setTimeout(() => {
-        toastTimersRef.current.delete(id);
-        setToasts((prev) => prev.filter((t) => t.id !== id));
+        setToasts((prev) => prev.filter((item) => item.id !== id));
+        toastTimerMapRef.current.delete(id);
       }, durationMs);
-      toastTimersRef.current.set(id, timer);
+      toastTimerMapRef.current.set(id, timer);
     },
     []
   );
 
+  const dismissToast = useCallback((id: number) => {
+    const timer = toastTimerMapRef.current.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      toastTimerMapRef.current.delete(id);
+    }
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  /** Wipe volatile frozen frame completely from RAM / canvas immediately. */
+  const clearFrozenMemory = useCallback(() => {
+    const fc = frozenCanvasRef.current;
+    if (fc) {
+      const ctx = fc.getContext('2d');
+      ctx?.clearRect(0, 0, fc.width, fc.height);
+      fc.width = 0;
+      fc.height = 0;
+    }
+    const oc = overlayCanvasRef.current;
+    if (oc) {
+      const ctx = oc.getContext('2d');
+      ctx?.clearRect(0, 0, oc.width, oc.height);
+    }
+    autoSnapshotsRef.current.clear();
+    setFrozenFrame(null);
+    setIsFrozen(false);
+    setSelectedTileId(null);
+    setIsTileSheetOpen(false);
+  }, []);
+
+  // Cleanup timers on unmount
   useEffect(() => {
-    const timers = toastTimersRef.current;
+    const timers = toastTimerMapRef.current;
     return () => {
       for (const timer of timers.values()) {
         window.clearTimeout(timer);
@@ -440,834 +271,539 @@ export default function App() {
     };
   }, []);
 
-  const getCurrentTransform = useCallback(
-    (currentMode: AppMode): CoverTransform | null => {
-      const { width: stageW, height: stageH } = stageSizeRef.current;
-      if (stageW <= 0 || stageH <= 0) return null;
-
-      if (currentMode === 'camera') {
-        const video = camera.videoRef.current;
-        if (!video || !video.videoWidth || !video.videoHeight) return null;
-        return computeCoverTransform(
-          video.videoWidth,
-          video.videoHeight,
-          stageW,
-          stageH,
-          facingModeRef.current === 'user'
-        );
-      }
-
-      if (currentMode === 'demo') {
-        const demoCanvas = demoCanvasRef.current;
-        if (!demoCanvas || !demoCanvas.width || !demoCanvas.height) return null;
-        return computeCoverTransform(
-          demoCanvas.width,
-          demoCanvas.height,
-          stageW,
-          stageH,
-          false
-        );
-      }
-
-      return null;
-    },
-    [camera.videoRef]
-  );
-
-  const paintOverlay = useCallback(
-    (targetFrame: DetectionFrame | null, currentMode: AppMode) => {
-      const overlay = overlayCanvasRef.current;
-      if (!overlay) return;
-      const ctx = overlay.getContext('2d');
-      if (!ctx) return;
-
-      const { width: stageW, height: stageH, dpr } = stageSizeRef.current;
-      if (!targetFrame || currentMode === 'welcome') {
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, stageW, stageH);
-        return;
-      }
-
-      const transform = getCurrentTransform(currentMode);
-      if (!transform) {
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, stageW, stageH);
-        return;
-      }
-
-      renderStageOverlay(ctx, targetFrame, dpr, transform, {
-        showPipDots: settingsRef.current.showPipDots,
-        selectedTileId: selectedTileIdRef.current,
-        doubleBlankWorth60: settingsRef.current.doubleBlankWorth60,
-      });
-    },
-    [getCurrentTransform]
-  );
-
-  // ResizeObserver mantém overlay HiDPI e demoCanvas proporcionais ao palco
+  // Open end-of-game summary automatically when round 13 is completed
   useEffect(() => {
-    const stageEl = stageRef.current;
-    if (!stageEl) return;
+    if (game.isGameOver) {
+      setIsSummaryOpen(true);
+    }
+  }, [game.isGameOver]);
 
-    const applySize = (width: number, height: number) => {
-      if (width <= 0 || height <= 0) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      stageSizeRef.current = { width, height, dpr };
-
+  // Repaint AR overlay aligned to stage size whenever frozenFrame or selection changes
+  const repaintOverlay = useCallback(
+    (frameToDraw: DetectionFrame | null, selId: number | null) => {
+      const stage = stageRef.current;
       const overlay = overlayCanvasRef.current;
-      if (overlay) {
-        const targetW = Math.round(width * dpr);
-        const targetH = Math.round(height * dpr);
-        if (overlay.width !== targetW || overlay.height !== targetH) {
-          overlay.width = targetW;
-          overlay.height = targetH;
+      if (!stage || !overlay) return;
+      const rect = stage.getBoundingClientRect();
+      paintAlignedOverlay(
+        overlay,
+        frameToDraw,
+        rect.width,
+        rect.height,
+        selId,
+        isMirrored
+      );
+    },
+    [isMirrored]
+  );
+
+  useEffect(() => {
+    repaintOverlay(frozenFrame, selectedTileId);
+  }, [frozenFrame, repaintOverlay, selectedTileId]);
+
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      repaintOverlay(frozenFrame, selectedTileId);
+    });
+    ro.observe(stage);
+    return () => ro.disconnect();
+  }, [frozenFrame, repaintOverlay, selectedTileId]);
+
+  // Action 1: Ligar / Desligar câmera
+  const handleToggleCamera = useCallback(async () => {
+    unlockAudio();
+    feedbackTap(FEEDBACK_OPTS);
+
+    if (camera.isActive || camera.isStarting) {
+      clearFrozenMemory();
+      camera.stopCamera();
+      return;
+    }
+
+    if (game.isGameOver) {
+      showToast('Partida finalizada — inicie uma nova partida', 'gold', 2800);
+      setIsSummaryOpen(true);
+      return;
+    }
+
+    clearFrozenMemory();
+    const ok = await camera.startCamera();
+    if (!ok) {
+      feedbackError(FEEDBACK_OPTS);
+      showToast('Não foi possível abrir a câmera', 'error', 3200);
+    }
+  }, [camera, clearFrozenMemory, game.isGameOver, showToast]);
+
+  // Action 2: Contar (congela o quadro atual na memória e conta após congelar) / Nova leitura
+  const handleFreezeAndCount = useCallback(() => {
+    unlockAudio();
+    if (!camera.isActive) return;
+
+    // If already frozen -> unfreeze & wipe volatile frame to aim again
+    if (isFrozen) {
+      feedbackTap(FEEDBACK_OPTS);
+      clearFrozenMemory();
+      camera.videoRef.current?.play().catch(() => undefined);
+      return;
+    }
+
+    const video = camera.videoRef.current;
+    const frozenCanvas = frozenCanvasRef.current;
+    if (!video || !frozenCanvas || !video.videoWidth || !video.videoHeight) {
+      showToast('Aguarde a imagem da câmera estabilizar', 'warning', 2200);
+      return;
+    }
+
+    feedbackTap(FEEDBACK_OPTS);
+    setIsCounting(true);
+
+    // Copy current video frame strictly into volatile RAM canvas (never persisted!)
+    const srcW = video.videoWidth;
+    const srcH = video.videoHeight;
+    frozenCanvas.width = srcW;
+    frozenCanvas.height = srcH;
+    const ctx = frozenCanvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      setIsCounting(false);
+      return;
+    }
+
+    ctx.drawImage(video, 0, 0, srcW, srcH);
+    video.pause();
+    setIsFrozen(true);
+
+    // Run high-precision color-agnostic detection right AFTER freezing
+    window.requestAnimationFrame(() => {
+      try {
+        const imgData = ctx.getImageData(0, 0, srcW, srcH);
+        const result = detectFrame(imgData, OPTIMAL_VISION, OPTIMAL_RULES);
+        autoSnapshotsRef.current.clear();
+        setFrozenFrame(result);
+        setSelectedTileId(null);
+
+        if (result.tileCount === 0) {
+          showToast(
+            'Nenhuma peça identificada — aproxime e tente novamente',
+            'warning',
+            3000
+          );
+        } else {
+          feedbackLock(FEEDBACK_OPTS);
+          const dbText =
+            result.doubleBlankCount > 0 ? ' · ★ 0|0 (60)' : '';
+          showToast(
+            `${result.tileCount} ${result.tileCount === 1 ? 'peça' : 'peças'} · ${result.totalPoints} pts${dbText}`,
+            result.doubleBlankCount > 0 ? 'gold' : 'success',
+            2600
+          );
         }
-      }
-
-      const demoCanvas = demoCanvasRef.current;
-      if (demoCanvas) {
-        const demoW = 640;
-        const demoH = Math.max(420, Math.min(1280, Math.round(demoW * (height / width))));
-        if (demoCanvas.width !== demoW || demoCanvas.height !== demoH) {
-          demoCanvas.width = demoW;
-          demoCanvas.height = demoH;
-          if (mode === 'demo') {
-            const demoCtx = demoCanvas.getContext('2d');
-            if (demoCtx) {
-              renderDemoScene(
-                demoCtx,
-                demoW,
-                demoH,
-                scenarioRef.current,
-                demoTimeRef.current
-              );
-            }
-          }
-        }
-      }
-
-      paintOverlay(frameRef.current, mode);
-    };
-
-    const rect = stageEl.getBoundingClientRect();
-    applySize(rect.width, rect.height);
-
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        applySize(entry.contentRect.width, entry.contentRect.height);
+      } catch {
+        feedbackError(FEEDBACK_OPTS);
+        showToast('Erro ao analisar o quadro congelado', 'error', 2800);
+      } finally {
+        setIsCounting(false);
       }
     });
-    observer.observe(stageEl);
+  }, [camera, clearFrozenMemory, isFrozen, showToast]);
 
-    return () => observer.disconnect();
-  }, [mode, paintOverlay]);
-
-  // Redesenha overlay imediatamente quando opções visuais mudam (inclusive pausado)
-  useEffect(() => {
-    paintOverlay(frameRef.current, mode);
-  }, [
-    mode,
-    paintOverlay,
-    selectedTileId,
-    settings.doubleBlankWorth60,
-    settings.showPipDots,
-  ]);
-
-  // Fecha bottom sheet com tecla Escape
-  useEffect(() => {
-    if (!activeSheet) return;
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setActiveSheet(null);
-      }
-    };
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [activeSheet]);
-
-  // Loop principal em tempo real (Câmera ou Demo ao Vivo)
-  useEffect(() => {
-    if (mode === 'welcome') return;
-
-    const pipeline = pipelineRef.current!;
-    let rafId = 0;
-    let cancelled = false;
-    lastRafTimeRef.current = performance.now();
-
-    const step = (now: number) => {
-      if (cancelled) return;
-      const dt = Math.min(0.1, Math.max(0, (now - lastRafTimeRef.current) / 1000));
-      lastRafTimeRef.current = now;
-
-      const s = settingsRef.current;
-      const visionConfig: Partial<VisionConfig> = {
-        sensitivity: s.sensitivity,
-        maxProcessingWidth: 640,
-        showDebugPipDots: s.showPipDots,
-      };
-      const rules = { doubleBlankWorth60: s.doubleBlankWorth60 };
-
-      let nextFrame: DetectionFrame | null = null;
-
-      if (!isPausedRef.current) {
-        if (mode === 'camera') {
-          const video = camera.videoRef.current;
-          if (video && video.readyState >= 2 && video.videoWidth > 0) {
-            nextFrame = pipeline.processVideoFrame(
-              video,
-              null,
-              visionConfig,
-              rules
-            );
-          }
-        } else if (mode === 'demo') {
-          const demoCanvas = demoCanvasRef.current;
-          if (demoCanvas && demoCanvas.width > 0 && demoCanvas.height > 0) {
-            demoTimeRef.current += dt;
-            const demoCtx = demoCanvas.getContext('2d');
-            if (demoCtx) {
-              renderDemoScene(
-                demoCtx,
-                demoCanvas.width,
-                demoCanvas.height,
-                scenarioRef.current,
-                demoTimeRef.current
-              );
-              nextFrame = pipeline.processVideoFrame(
-                demoCanvas,
-                null,
-                visionConfig,
-                rules
-              );
-            }
-          }
-        }
-
-        if (nextFrame) {
-          frameRef.current = nextFrame;
-          setFrame(nextFrame);
-
-          // Feedback discreto quando a leitura estabiliza em um novo total
-          if (
-            nextFrame.tileCount > 0 &&
-            nextFrame.uncertainCount === 0 &&
-            nextFrame.totalPoints > 0 &&
-            nextFrame.tiles.every((t) => t.stableFrames >= 5)
-          ) {
-            const sig = `${nextFrame.totalPoints}:${nextFrame.tiles
-              .map((t) => `${Math.min(t.sideA, t.sideB)}-${Math.max(t.sideA, t.sideB)}`)
-              .sort()
-              .join(',')}`;
-            if (sig !== lastLockSigRef.current && now - lastLockAtRef.current > 1500) {
-              lastLockSigRef.current = sig;
-              lastLockAtRef.current = now;
-              feedbackLock({
-                soundEnabled: s.soundEnabled,
-                hapticEnabled: s.hapticEnabled,
-              });
-            }
-          }
-        }
-      }
-
-      paintOverlay(frameRef.current, mode);
-      rafId = requestAnimationFrame(step);
-    };
-
-    rafId = requestAnimationFrame(step);
-
-    return () => {
-      cancelled = true;
-      cancelAnimationFrame(rafId);
-    };
-  }, [camera.videoRef, mode, paintOverlay]);
-
-  // Calcula resumo sempre sincronizado com a regra atual (ex.: 0|0=60)
-  const rules = useMemo(
-    () => ({ doubleBlankWorth60: settings.doubleBlankWorth60 }),
-    [settings.doubleBlankWorth60]
-  );
-
-  const tiles = frame?.tiles ?? [];
-  const summary = useMemo(() => summarizeTiles(tiles, rules), [tiles, rules]);
-  const avgConfidence = useMemo(() => {
-    if (tiles.length === 0) return 0;
-    const sum = tiles.reduce((acc, t) => acc + t.confidence, 0);
-    return sum / tiles.length;
-  }, [tiles]);
-
-  const isLocked =
-    tiles.length > 0 &&
-    summary.uncertainCount === 0 &&
-    tiles.every((t) => t.stableFrames >= 4);
-
-  const { statusKind, statusLabel } = useMemo<{
-    statusKind: HudStatusKind;
-    statusLabel: string;
-  }>(() => {
-    if (mode === 'camera' && camera.error) {
-      return { statusKind: 'error', statusLabel: 'Erro na câmera' };
-    }
-    if (isPaused) {
-      return { statusKind: 'paused', statusLabel: 'Pausado' };
-    }
-    if (mode === 'demo') {
-      return {
-        statusKind: 'demo',
-        statusLabel: isLocked ? 'Demo ao Vivo · Estável' : 'Demo ao Vivo',
-      };
-    }
-    if (!camera.isActive) {
-      return { statusKind: 'ready', statusLabel: 'Pronto' };
-    }
-    if (summary.uncertainCount > 0) {
-      return { statusKind: 'warning', statusLabel: 'Revisar leitura' };
-    }
-    if (isLocked) {
-      return { statusKind: 'locked', statusLabel: 'Estável' };
-    }
-    return { statusKind: 'scanning', statusLabel: 'Lendo...' };
-  }, [camera.error, camera.isActive, isLocked, isPaused, mode, summary.uncertainCount]);
-
-  // --- Ações ---
-  const handleStartCamera = useCallback(async (): Promise<boolean> => {
+  // Action 3: Somar rodada (soma ao placar, avança rodada 1..13, fecha a câmera e apaga frame!)
+  const handleAddRound = useCallback(() => {
     unlockAudio();
-    feedbackTap(feedbackOpts);
+    if (!frozenFrame || !isFrozen) return;
 
-    const ok = await camera.startCamera('environment');
-    if (ok) {
-      pipelineRef.current?.reset();
-      autoSnapshotsRef.current.clear();
-      lastLockSigRef.current = '';
-      frameRef.current = null;
-      setFrame(null);
-      setSelectedTileId(null);
-      setIsPaused(false);
-      setMode('camera');
-      showToast('Câmera traseira ativada', 'success', 2000);
-    } else {
-      feedbackError(feedbackOpts);
-    }
-    return ok;
-  }, [camera, feedbackOpts, showToast]);
+    const roundPts = frozenFrame.totalPoints;
+    const completed = game.completedRounds + 1;
+    game.addRoundScore(roundPts);
+    feedbackSave(FEEDBACK_OPTS);
 
-  const handleStartDemo = useCallback(() => {
-    unlockAudio();
-    feedbackTap(feedbackOpts);
+    setScoreBump(true);
+    window.setTimeout(() => setScoreBump(false), 380);
+
+    // Always close camera automatically & discard volatile frozen frame from memory
+    clearFrozenMemory();
     camera.stopCamera();
-    pipelineRef.current?.reset();
-    autoSnapshotsRef.current.clear();
-    lastLockSigRef.current = '';
-    frameRef.current = null;
-    setFrame(null);
-    setSelectedTileId(null);
-    setIsPaused(false);
-    demoTimeRef.current = 0;
-    setMode('demo');
-    showToast('Demonstração ao vivo iniciada', 'gold', 2400);
-  }, [camera, feedbackOpts, showToast]);
 
-  const handleToggleMode = useCallback(async () => {
-    unlockAudio();
-    if (mode === 'demo') {
-      const ok = await handleStartCamera();
-      if (!ok) {
-        showToast('Sem câmera disponível — mantendo demonstração', 'warning', 3200);
-      }
+    if (completed >= MAX_ROUNDS) {
+      showToast(`Rodada ${MAX_ROUNDS} somada! Fim de partida`, 'gold', 3200);
+      setIsSummaryOpen(true);
     } else {
-      handleStartDemo();
+      showToast(
+        `Rodada ${completed} somada (+${roundPts} pts) · Câmera fechada`,
+        'success',
+        2600
+      );
     }
-  }, [handleStartCamera, handleStartDemo, mode, showToast]);
+  }, [camera, clearFrozenMemory, frozenFrame, game, isFrozen, showToast]);
 
-  const handleTogglePause = useCallback(() => {
-    unlockAudio();
-    feedbackTap(feedbackOpts);
-    const next = !isPausedRef.current;
-    isPausedRef.current = next;
-    setIsPaused(next);
-
-    if (mode === 'camera') {
-      const video = camera.videoRef.current;
-      if (video) {
-        if (next) {
-          video.pause();
-        } else {
-          video.play().catch(() => undefined);
-        }
-      }
-    }
-  }, [camera.videoRef, feedbackOpts, mode]);
-
-  const handleSwitchCamera = useCallback(async () => {
-    unlockAudio();
-    feedbackTap(feedbackOpts);
-    pipelineRef.current?.reset();
-    autoSnapshotsRef.current.clear();
-    lastLockSigRef.current = '';
-    setIsPaused(false);
-    const ok = await camera.switchFacingMode();
-    if (!ok) {
-      feedbackError(feedbackOpts);
-      showToast('Não foi possível alternar a câmera', 'error');
-    }
-  }, [camera, feedbackOpts, showToast]);
-
+  // Flash / Lanterna toggle
   const handleToggleTorch = useCallback(async () => {
     unlockAudio();
-    feedbackTap(feedbackOpts);
+    feedbackTap(FEEDBACK_OPTS);
+    if (!camera.isActive) {
+      showToast('Ligue a câmera para ativar o flash', 'warning', 2200);
+      return;
+    }
     const ok = await camera.toggleTorch();
     if (!ok) {
-      showToast('Lanterna indisponível neste dispositivo', 'warning');
+      showToast('Flash indisponível neste aparelho', 'warning', 2400);
     }
-  }, [camera, feedbackOpts, showToast]);
+  }, [camera, showToast]);
 
-  const handleSelectScenario = useCallback(
-    (index: number) => {
-      unlockAudio();
-      feedbackTap(feedbackOpts);
-      const next = DEMO_SCENARIOS[index] ?? DEMO_SCENARIOS[0];
-      setScenarioIndex(index);
-      pipelineRef.current?.reset();
-      autoSnapshotsRef.current.clear();
-      lastLockSigRef.current = '';
-      frameRef.current = null;
-      setFrame(null);
-      setSelectedTileId(null);
-
-      // Se estiver pausado, renderiza o novo cenário imediatamente para feedback instantâneo
-      if (isPausedRef.current && demoCanvasRef.current) {
-        const ctx = demoCanvasRef.current.getContext('2d');
-        if (ctx) {
-          renderDemoScene(
-            ctx,
-            demoCanvasRef.current.width,
-            demoCanvasRef.current.height,
-            next,
-            demoTimeRef.current
-          );
-          const s = settingsRef.current;
-          const fresh = pipelineRef.current?.processVideoFrame(
-            demoCanvasRef.current,
-            null,
-            {
-              sensitivity: s.sensitivity,
-              maxProcessingWidth: 640,
-              showDebugPipDots: s.showPipDots,
-            },
-            { doubleBlankWorth60: s.doubleBlankWorth60 }
-          );
-          if (fresh) {
-            frameRef.current = fresh;
-            setFrame(fresh);
-          }
-        }
+  // Tap on any detected tile on the frozen frame to quickly inspect/adjust
+  const handleOverlayTap = useCallback(
+    (e: React.PointerEvent<HTMLCanvasElement>) => {
+      if (!isFrozen || !frozenFrame || !stageRef.current) return;
+      const rect = stageRef.current.getBoundingClientRect();
+      const tapX = e.clientX - rect.left;
+      const tapY = e.clientY - rect.top;
+      const hit = hitTestStageTile(
+        tapX,
+        tapY,
+        frozenFrame,
+        rect.width,
+        rect.height,
+        isMirrored
+      );
+      if (hit) {
+        feedbackTap(FEEDBACK_OPTS);
+        setSelectedTileId(hit.id);
+        setIsTileSheetOpen(true);
       }
-
-      showToast(`Cenário: ${next.name}`, 'gold', 2200);
     },
-    [feedbackOpts, showToast]
+    [frozenFrame, isFrozen, isMirrored]
   );
 
-  const handleCycleScenario = useCallback(() => {
-    const nextIdx = (scenarioIndex + 1) % DEMO_SCENARIOS.length;
-    handleSelectScenario(nextIdx);
-  }, [handleSelectScenario, scenarioIndex]);
-
+  // Manual quick override on frozen frame
   const handleOverrideTile = useCallback(
     (id: number, sideA: number, sideB: number) => {
-      unlockAudio();
-      feedbackTap(feedbackOpts);
-      pipelineRef.current?.setOverride(id, sideA, sideB);
-
-      const current = frameRef.current;
-      if (!current) return;
-
-      const existing = current.tiles.find((t) => t.id === id);
-      if (existing && !existing.manualOverride && !autoSnapshotsRef.current.has(id)) {
-        autoSnapshotsRef.current.set(id, {
-          sideA: existing.sideA,
-          sideB: existing.sideB,
-          isUncertain: existing.isUncertain,
-          confidence: existing.confidence,
+      feedbackTap(FEEDBACK_OPTS);
+      setFrozenFrame((prev) => {
+        if (!prev) return prev;
+        const existing = prev.tiles.find((t) => t.id === id);
+        if (existing && !existing.manualOverride && !autoSnapshotsRef.current.has(id)) {
+          autoSnapshotsRef.current.set(id, {
+            sideA: existing.sideA,
+            sideB: existing.sideB,
+            isUncertain: existing.isUncertain,
+            confidence: existing.confidence,
+          });
+        }
+        const tiles = prev.tiles.map((t) => {
+          if (t.id !== id) return t;
+          const scored = scoreTile(sideA, sideB, OPTIMAL_RULES);
+          return {
+            ...t,
+            sideA,
+            sideB,
+            points: scored.points,
+            isDoubleBlank: scored.isDoubleBlank,
+            isUncertain: false,
+            confidence: 1,
+            manualOverride: true,
+          };
         });
-      }
-
-      const updatedTiles = current.tiles.map((t) => {
-        if (t.id !== id) return t;
-        const scored = scoreTile(sideA, sideB, rules);
-        return {
-          ...t,
-          sideA,
-          sideB,
-          points: scored.points,
-          isDoubleBlank: scored.isDoubleBlank,
-          isUncertain: false,
-          confidence: 1,
-          manualOverride: true,
-        };
+        const summary = summarizeTiles(tiles, OPTIMAL_RULES);
+        return { ...prev, tiles, ...summary };
       });
-      const updatedSummary = summarizeTiles(updatedTiles, rules);
-      const updatedFrame: DetectionFrame = {
-        ...current,
-        tiles: updatedTiles,
-        ...updatedSummary,
-      };
-      frameRef.current = updatedFrame;
-      setFrame(updatedFrame);
-      paintOverlay(updatedFrame, mode);
     },
-    [feedbackOpts, mode, paintOverlay, rules]
+    []
   );
 
   const handleClearOverride = useCallback(
     (id: number) => {
-      unlockAudio();
-      feedbackClear(feedbackOpts);
-      pipelineRef.current?.clearOverride(id);
-
-      const snapshot = autoSnapshotsRef.current.get(id);
+      feedbackClear(FEEDBACK_OPTS);
+      const snap = autoSnapshotsRef.current.get(id);
       autoSnapshotsRef.current.delete(id);
+      if (!snap) return;
 
-      const current = frameRef.current;
-      if (current) {
-        const updatedTiles = current.tiles.map((t) => {
+      setFrozenFrame((prev) => {
+        if (!prev) return prev;
+        const tiles = prev.tiles.map((t) => {
           if (t.id !== id) return t;
-          if (!snapshot) {
-            return { ...t, manualOverride: false };
-          }
-          const scored = scoreTile(snapshot.sideA, snapshot.sideB, rules);
+          const scored = scoreTile(snap.sideA, snap.sideB, OPTIMAL_RULES);
           return {
             ...t,
-            sideA: snapshot.sideA,
-            sideB: snapshot.sideB,
+            sideA: snap.sideA,
+            sideB: snap.sideB,
             points: scored.points,
             isDoubleBlank: scored.isDoubleBlank,
-            isUncertain: snapshot.isUncertain,
-            confidence: snapshot.confidence,
+            isUncertain: snap.isUncertain,
+            confidence: snap.confidence,
             manualOverride: false,
           };
         });
-        const updatedSummary = summarizeTiles(updatedTiles, rules);
-        const updatedFrame: DetectionFrame = {
-          ...current,
-          tiles: updatedTiles,
-          ...updatedSummary,
-        };
-        frameRef.current = updatedFrame;
-        setFrame(updatedFrame);
-        paintOverlay(updatedFrame, mode);
-      }
-
-      showToast('Leitura automática restaurada', 'default', 2000);
+        const summary = summarizeTiles(tiles, OPTIMAL_RULES);
+        return { ...prev, tiles, ...summary };
+      });
+      showToast('Leitura automática restaurada', 'default', 1800);
     },
-    [feedbackOpts, mode, paintOverlay, rules, showToast]
+    [showToast]
   );
 
-  const handleSaveCurrentRound = useCallback(() => {
-    if (tiles.length === 0) return;
-    unlockAudio();
-    const snapshot = tiles.map((t) => {
-      const scored = scoreTile(t.sideA, t.sideB, rules);
-      return {
-        id: String(t.id),
-        left: t.sideA,
-        right: t.sideB,
-        points: scored.points,
-        isDoubleBlank: scored.isDoubleBlank,
-        confidence: t.confidence,
-      };
-    });
-    const saved = addRound({
-      score: summary.totalPoints,
-      tileCount: summary.tileCount,
-      doubleBlankCount: summary.doubleBlankCount,
-      tilesSnapshot: snapshot,
-    });
-    feedbackSave(feedbackOpts);
-    showToast(
-      `Rodada #${saved.roundNumber} salva (${saved.score} pts)`,
-      saved.doubleBlankCount > 0 && settings.doubleBlankWorth60
-        ? 'gold'
-        : 'success',
-      2600
-    );
-  }, [
-    addRound,
-    feedbackOpts,
-    rules,
-    settings.doubleBlankWorth60,
-    showToast,
-    summary,
-    tiles,
-  ]);
+  const handleResetGame = useCallback(() => {
+    clearFrozenMemory();
+    camera.stopCamera();
+    game.resetGame();
+    setIsSummaryOpen(false);
+    showToast('Nova partida iniciada · Rodada 1/13', 'gold', 2400);
+  }, [camera, clearFrozenMemory, game, showToast]);
 
-  const handleDeleteRound = useCallback(
-    (id: string) => {
-      unlockAudio();
-      feedbackClear(feedbackOpts);
-      deleteRound(id);
-    },
-    [deleteRound, feedbackOpts]
-  );
+  const roundTotal = frozenFrame?.totalPoints ?? 0;
+  const canAddRound = isFrozen && frozenFrame !== null && !isCounting && !game.isGameOver;
+  const hasDoubleBlank = (frozenFrame?.doubleBlankCount ?? 0) > 0;
 
-  const handleClearHistory = useCallback(() => {
-    unlockAudio();
-    feedbackClear(feedbackOpts);
-    clearHistory();
-    showToast('Histórico limpo', 'default', 2200);
-  }, [clearHistory, feedbackOpts, showToast]);
-
-  const handleCanvasClick = useCallback(
-    (event: ReactMouseEvent<HTMLCanvasElement>) => {
-      if (activeSheet || mode === 'welcome') return;
-      const current = frameRef.current;
-      const overlay = overlayCanvasRef.current;
-      if (!current || !overlay || current.tiles.length === 0) return;
-
-      const transform = getCurrentTransform(mode);
-      if (!transform) return;
-
-      const rect = overlay.getBoundingClientRect();
-      const localX = event.clientX - rect.left;
-      const localY = event.clientY - rect.top;
-
-      const hit = hitTestStageTile(localX, localY, current, transform);
-      if (hit) {
-        unlockAudio();
-        feedbackTap(feedbackOpts);
-        setSelectedTileId(hit.id);
-        setActiveSheet('tiles');
-      }
-    },
-    [activeSheet, feedbackOpts, getCurrentTransform, mode]
-  );
-
-  const activeScenario = DEMO_SCENARIOS[scenarioIndex] ?? DEMO_SCENARIOS[0];
-  const scanFrameClass = [
-    'scan-frame',
-    mode === 'welcome' ? 'scan-frame--hidden' : '',
-    isPaused
-      ? 'scan-frame--paused'
-      : summary.uncertainCount > 0
-        ? 'scan-frame--warning'
-        : isLocked
-          ? 'scan-frame--locked'
-          : '',
-  ]
-    .filter(Boolean)
-    .join(' ');
+  const emptyTiles = useMemo(() => [], []);
 
   return (
     <div className="app-shell">
-      <main ref={stageRef} className="viewport-stage">
-        {/* Vídeo real da câmera (mantido montado para attach imediato e sem race) */}
+      <div ref={stageRef} className="viewport-stage">
+        {/* Live rear camera feed */}
         <video
           ref={camera.videoRef}
-          className={[
-            'camera-video',
-            camera.facingMode === 'user' ? 'camera-video--mirrored' : '',
-            isPaused && mode === 'camera' ? 'camera-video--frozen' : '',
-          ]
-            .filter(Boolean)
-            .join(' ')}
+          className={`camera-video ${isMirrored ? 'camera-video--mirrored' : ''} ${isFrozen ? 'camera-video--frozen' : ''}`}
           playsInline
           muted
           autoPlay
-          style={{ display: mode === 'camera' ? 'block' : 'none' }}
+          style={{
+            opacity: camera.isActive && !isFrozen ? 1 : 0,
+          }}
         />
 
-        {/* Canvas animado de demonstração (alimenta o mesmo VisionPipeline!) */}
+        {/* Volatile in-memory frozen frame canvas (cleared immediately after summing/closing) */}
         <canvas
-          ref={demoCanvasRef}
-          className="demo-canvas"
-          style={{ display: mode === 'demo' ? 'block' : 'none' }}
+          ref={frozenCanvasRef}
+          className={`frozen-canvas ${isMirrored ? 'camera-video--mirrored' : ''}`}
+          style={{
+            opacity: isFrozen ? 1 : 0,
+          }}
           aria-hidden="true"
         />
 
-        {/* Overlay AR alinhado pixel a pixel + hit-testing por toque */}
+        {/* AR detection overlay (interactive tap-to-adjust when frozen) */}
         <canvas
           ref={overlayCanvasRef}
           className="overlay-canvas"
-          onClick={handleCanvasClick}
+          onPointerDown={handleOverlayTap}
           style={{
-            pointerEvents: activeSheet || mode === 'welcome' ? 'none' : 'auto',
-            cursor: tiles.length > 0 && !activeSheet ? 'pointer' : 'default',
+            pointerEvents: isFrozen && frozenFrame && frozenFrame.tileCount > 0 ? 'auto' : 'none',
+            cursor: isFrozen && frozenFrame && frozenFrame.tileCount > 0 ? 'pointer' : 'default',
           }}
-          aria-label="Camada de detecção das peças de dominó"
         />
 
-        {/* Retículo arquitetural discreto */}
-        <div className={scanFrameClass} aria-hidden="true">
-          <span className="scan-frame__corner scan-frame__corner--tl" />
-          <span className="scan-frame__corner scan-frame__corner--tr" />
-          <span className="scan-frame__corner scan-frame__corner--bl" />
-          <span className="scan-frame__corner scan-frame__corner--br" />
-          {tiles.length === 0 && mode !== 'welcome' && !isPaused && (
-            <span className="scan-frame__hint">
-              Enquadre as peças sobre a mesa
-            </span>
-          )}
-        </div>
-
-        {/* HUD Superior */}
-        {mode !== 'welcome' && (
-          <TopBar
-            mode={mode}
-            statusKind={statusKind}
-            statusLabel={statusLabel}
-            lightingWarning={frame?.lightingWarning ?? 'none'}
-            cameraActive={camera.isActive}
-            torchSupported={camera.capabilities.torch}
-            torchOn={camera.torchOn}
-            historyCount={history.length}
-            onToggleTorch={handleToggleTorch}
-            onSwitchCamera={handleSwitchCamera}
-            onOpenSettings={() => {
-              unlockAudio();
-              feedbackTap(feedbackOpts);
-              setActiveSheet('settings');
-            }}
-            onOpenHistory={() => {
-              unlockAudio();
-              feedbackTap(feedbackOpts);
-              setFocusSaveAction(false);
-              setActiveSheet('history');
-            }}
-          />
-        )}
-
-        {/* Faixa de cenário Demo ou aviso de leitura pausada */}
-        {mode === 'demo' && !isPaused && (
-          <button
-            id="btn-cycle-demo-scenario"
-            type="button"
-            className="demo-banner"
-            onClick={handleCycleScenario}
-            title="Toque para trocar o cenário de demonstração"
-          >
-            <Sparkles size={12} aria-hidden="true" />
-            <span>{activeScenario.name}</span>
-            <RefreshCw size={11} aria-hidden="true" />
-          </button>
-        )}
-
-        {mode !== 'welcome' && isPaused && (
-          <div className="freeze-badge" role="status">
-            <Pause size={12} aria-hidden="true" />
-            <span>Quadro congelado · toque numa peça</span>
+        {/* Clean calm espresso idle screen when camera is OFF */}
+        {!camera.isActive && !camera.isStarting && (
+          <div className="idle-stage">
+            <img
+              src="./assets/app-icon.png"
+              alt="Dominó Mexicano"
+              className="idle-stage__icon"
+              width={76}
+              height={76}
+            />
+            <h1 className="idle-stage__title">Dominó Mexicano</h1>
+            <p className="idle-stage__round tabular-nums">
+              {game.isGameOver
+                ? `Partida encerrada · ${game.totalScore} pts`
+                : `Rodada ${game.currentRound} de ${MAX_ROUNDS}`}
+            </p>
+            <div className="idle-stage__rule">
+              <Star size={14} fill="currentColor" aria-hidden="true" />
+              <span>Duplo Branco (0&nbsp;|&nbsp;0) = 60 pts</span>
+            </div>
+            {camera.error && (
+              <div className="welcome-error" role="alert">
+                {camera.error.message}
+              </div>
+            )}
+            <p className="idle-stage__privacy">
+              Nenhuma foto é guardada · Sem login ou dados pessoais
+            </p>
           </div>
         )}
 
-        {/* Fallback caso a câmera caia durante a sessão */}
-        {mode === 'camera' && camera.error && (
-          <div className="viewport-status">
-            <div className="viewport-status__card">
-              <p className="welcome-desc">{camera.error.message}</p>
-              <button
-                type="button"
-                className="btn btn--primary btn--block"
-                onClick={handleStartCamera}
-              >
-                Tentar novamente
-              </button>
-              <button
-                type="button"
-                className="btn btn--secondary btn--block"
-                onClick={handleStartDemo}
-              >
-                Ir para Demonstração
-              </button>
+        {/* Loading state while camera opens */}
+        {camera.isStarting && (
+          <div className="idle-stage">
+            <div className="spinner-ring" aria-hidden="true" />
+            <p className="idle-stage__round">Abrindo câmera…</p>
+          </div>
+        )}
+
+        {/* Minimal corner framing reticle when live & aiming */}
+        {camera.isActive && !isFrozen && (
+          <div className="scan-frame" aria-hidden="true">
+            <span className="scan-frame__corner scan-frame__corner--tl" />
+            <span className="scan-frame__corner scan-frame__corner--tr" />
+            <span className="scan-frame__corner scan-frame__corner--bl" />
+            <span className="scan-frame__corner scan-frame__corner--br" />
+            <span className="scan-frame__hint">
+              Enquadre as peças e toque em Contar
+            </span>
+          </div>
+        )}
+
+        {/* TOP BAR — Left: compact scoreboard | Right: flash button */}
+        <header className="simple-top-bar">
+          <button
+            id="btn-scoreboard"
+            type="button"
+            className="hud-scoreboard"
+            onClick={() => {
+              feedbackTap(FEEDBACK_OPTS);
+              setIsSummaryOpen(true);
+            }}
+            aria-label={`Placar: ${game.totalScore} pontos, rodada ${game.currentRound} de ${MAX_ROUNDS}. Toque para ver detalhes.`}
+          >
+            <span className="hud-scoreboard__round tabular-nums">
+              Rodada {game.currentRound}/{MAX_ROUNDS}
+            </span>
+            <span
+              className={`hud-scoreboard__total tabular-nums ${scoreBump ? 'score-total--bumped' : ''}`}
+            >
+              {game.totalScore} <small>pts</small>
+            </span>
+          </button>
+
+          <button
+            id="btn-toggle-flash"
+            type="button"
+            className={`hud-flash-btn ${camera.torchOn ? 'hud-flash-btn--on' : ''}`}
+            onClick={handleToggleTorch}
+            aria-label={camera.torchOn ? 'Desativar flash' : 'Ativar flash'}
+            aria-pressed={camera.torchOn}
+            title={camera.torchOn ? 'Desativar flash' : 'Ativar flash'}
+          >
+            {camera.torchOn ? <Flashlight size={22} /> : <FlashlightOff size={22} />}
+          </button>
+        </header>
+
+        {/* Floating round total pill after freezing & counting */}
+        {isFrozen && frozenFrame && (
+          <div className="frozen-summary-bar" role="status" aria-live="polite">
+            <div className={`frozen-summary-pill ${hasDoubleBlank ? 'frozen-summary-pill--gold' : ''}`}>
+              <span className="frozen-summary-pill__label">
+                {isCounting ? 'Contando…' : 'Nesta rodada'}
+              </span>
+              <strong className="frozen-summary-pill__score tabular-nums">
+                {roundTotal} pts
+              </strong>
+              <span className="frozen-summary-pill__meta tabular-nums">
+                {frozenFrame.tileCount}{' '}
+                {frozenFrame.tileCount === 1 ? 'peça' : 'peças'}
+                {hasDoubleBlank && (
+                  <>
+                    {' · '}
+                    <Sparkles size={12} aria-hidden="true" /> 0|0
+                  </>
+                )}
+              </span>
+              {frozenFrame.tileCount > 0 && (
+                <button
+                  id="btn-review-tiles"
+                  type="button"
+                  className="frozen-summary-pill__edit"
+                  onClick={() => {
+                    feedbackTap(FEEDBACK_OPTS);
+                    setSelectedTileId(frozenFrame.tiles[0]?.id ?? null);
+                    setIsTileSheetOpen(true);
+                  }}
+                >
+                  Ajustar
+                </button>
+              )}
             </div>
           </div>
         )}
 
-        {/* Card inferior de placar ao vivo */}
-        {mode !== 'welcome' && (
-          <ScoreDock
-            mode={mode}
-            totalPoints={summary.totalPoints}
-            tileCount={summary.tileCount}
-            doubleBlankCount={summary.doubleBlankCount}
-            uncertainCount={summary.uncertainCount}
-            avgConfidence={avgConfidence}
-            doubleBlankWorth60={settings.doubleBlankWorth60}
-            isPaused={isPaused}
-            onSaveRound={() => {
-              unlockAudio();
-              feedbackTap(feedbackOpts);
-              setFocusSaveAction(true);
-              setActiveSheet('history');
-            }}
-            onOpenTiles={() => {
-              unlockAudio();
-              feedbackTap(feedbackOpts);
-              setActiveSheet('tiles');
-            }}
-            onTogglePause={handleTogglePause}
-            onToggleMode={handleToggleMode}
-          />
-        )}
-
-        {/* Boas-vindas / Permissão de Câmera */}
-        {mode === 'welcome' && (
-          <WelcomeOverlay
-            isStartingCamera={camera.isStarting}
-            cameraError={camera.error}
-            doubleBlankWorth60={settings.doubleBlankWorth60}
-            onStartCamera={handleStartCamera}
-            onStartDemo={handleStartDemo}
-          />
-        )}
-
-        {/* Notificações sutis */}
+        {/* Toast feedback */}
         <ToastContainer toasts={toasts} onDismiss={dismissToast} />
-      </main>
 
-      {/* Bottom Sheets */}
-      {activeSheet === 'tiles' && (
-        <TileSheet
-          tiles={tiles}
-          selectedTileId={selectedTileId}
-          doubleBlankWorth60={settings.doubleBlankWorth60}
-          onSelectTile={setSelectedTileId}
-          onOverrideTile={handleOverrideTile}
-          onClearOverride={handleClearOverride}
-          onClose={() => setActiveSheet(null)}
-        />
-      )}
+        {/* BOTTOM DOCK — EXACTLY 3 LARGE, SIMPLE, THUMB-FRIENDLY BUTTONS */}
+        <nav className="simple-dock" aria-label="Controles principais">
+          <div className="simple-dock__grid">
+            {/* Button 1: Ligar / Desligar câmera */}
+            <button
+              id="btn-toggle-camera"
+              type="button"
+              className={`big-action ${camera.isActive ? 'big-action--danger-soft' : 'big-action--secondary'}`}
+              onClick={handleToggleCamera}
+              disabled={camera.isStarting}
+            >
+              {camera.isActive ? (
+                <>
+                  <CameraOff size={24} aria-hidden="true" />
+                  <span>Desligar câmera</span>
+                </>
+              ) : (
+                <>
+                  <Camera size={24} aria-hidden="true" />
+                  <span>Ligar câmera</span>
+                </>
+              )}
+            </button>
 
-      {activeSheet === 'history' && (
-        <HistorySheet
-          history={history}
-          totalSavedScore={totalSavedScore}
-          currentScore={summary.totalPoints}
-          currentTileCount={summary.tileCount}
-          currentDoubleBlankCount={summary.doubleBlankCount}
-          doubleBlankWorth60={settings.doubleBlankWorth60}
-          focusSaveAction={focusSaveAction}
-          onSaveCurrentRound={handleSaveCurrentRound}
-          onDeleteRound={handleDeleteRound}
-          onClearHistory={handleClearHistory}
-          onClose={() => setActiveSheet(null)}
-        />
-      )}
+            {/* Button 2: Contar (congela e conta) / Nova leitura */}
+            <button
+              id="btn-count"
+              type="button"
+              className={`big-action ${camera.isActive && !isFrozen ? 'big-action--primary' : 'big-action--secondary'}`}
+              onClick={handleFreezeAndCount}
+              disabled={!camera.isActive || isCounting}
+            >
+              {isFrozen ? (
+                <>
+                  <RotateCcw size={24} aria-hidden="true" />
+                  <span>Nova leitura</span>
+                </>
+              ) : (
+                <>
+                  <Scan size={24} aria-hidden="true" />
+                  <span>{isCounting ? 'Contando…' : 'Contar'}</span>
+                </>
+              )}
+            </button>
 
-      {activeSheet === 'settings' && (
-        <SettingsSheet
-          mode={mode === 'demo' ? 'demo' : 'camera'}
-          settings={settings}
-          scenarioIndex={scenarioIndex}
-          onUpdateSetting={updateSetting}
-          onSelectScenario={handleSelectScenario}
-          onResetSettings={() => {
-            unlockAudio();
-            feedbackClear(feedbackOpts);
-            resetSettings();
-            showToast('Ajustes restaurados', 'default', 2000);
-          }}
-          onClose={() => setActiveSheet(null)}
+            {/* Button 3: Somar rodada (totaliza, avança rodada e fecha câmera) */}
+            <button
+              id="btn-sum-round"
+              type="button"
+              className={`big-action ${canAddRound ? 'big-action--gold' : 'big-action--secondary'}`}
+              onClick={handleAddRound}
+              disabled={!canAddRound}
+            >
+              <Plus size={24} aria-hidden="true" />
+              <span>Somar rodada</span>
+            </button>
+          </div>
+        </nav>
+
+        {/* Quick manual correction sheet when user taps a tile on the frozen frame */}
+        {isTileSheetOpen && (
+          <TileSheet
+            tiles={frozenFrame?.tiles ?? emptyTiles}
+            selectedTileId={selectedTileId}
+            doubleBlankWorth60={OPTIMAL_RULES.doubleBlankWorth60}
+            onSelectTile={setSelectedTileId}
+            onOverrideTile={handleOverrideTile}
+            onClearOverride={handleClearOverride}
+            onClose={() => setIsTileSheetOpen(false)}
+          />
+        )}
+
+        {/* Minimal 13-round scoreboard / end-of-game modal */}
+        <GameSummaryModal
+          isOpen={isSummaryOpen}
+          isGameOver={game.isGameOver}
+          roundScores={game.roundScores}
+          totalScore={game.totalScore}
+          onClose={() => setIsSummaryOpen(false)}
+          onResetGame={handleResetGame}
         />
-      )}
+      </div>
     </div>
   );
 }
+
+export default App;

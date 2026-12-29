@@ -18,6 +18,7 @@ export type {
 export { validatePipCount, scoreTile, summarizeTiles } from './scoring';
 export type { TileScoreResult, TileSummary } from './scoring';
 
+export { detectTilesByDividerBar, boxesOverlap } from './barDetect';
 export { analyzeLighting, segmentTiles } from './segment';
 export type { SegmentationResult } from './segment';
 
@@ -33,14 +34,5 @@ export type { HalfAnalysis, TilePipAnalysis } from './pips';
 export { TileTracker } from './tracker';
 export type { RawTileObservation, TileTrackerOptions } from './tracker';
 
-export { VisionPipeline, drawOverlay } from './pipeline';
+export { detectFrame, VisionPipeline, drawOverlay } from './pipeline';
 export type { DrawOverlayOptions } from './pipeline';
-
-export {
-  DEMO_SCENARIOS,
-  MEXICAN_TRAIN_PIP_COLORS,
-  CLASSIC_BLACK_PIP_COLOR,
-  PIP_LAYOUTS,
-  renderDemoScene,
-} from './demoScene';
-export type { DemoTileSpec, DemoScenario, RenderDemoOptions } from './demoScene';

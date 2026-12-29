@@ -198,8 +198,8 @@ function readTrackCapabilities(track: MediaStreamTrack): {
 export function useCamera(options: UseCameraOptions = {}): UseCameraReturn {
   const {
     initialFacingMode = 'environment',
-    idealWidth = 1280,
-    idealHeight = 720,
+    idealWidth = 1920,
+    idealHeight = 1080,
     autoStart = false,
   } = options;
 

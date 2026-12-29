@@ -112,9 +112,9 @@ export const DEFAULT_RULE_CONFIG: RuleConfig = {
 
 export const DEFAULT_VISION_CONFIG: VisionConfig = {
   sensitivity: 0.5,
-  maxProcessingWidth: 640,
-  minTileAreaRatio: 0.008,
-  maxTileAreaRatio: 0.28,
+  maxProcessingWidth: 1024,
+  minTileAreaRatio: 0.004,
+  maxTileAreaRatio: 0.35,
   showDebugPipDots: true,
-  trackingSmoothing: 0.35,
+  trackingSmoothing: 1,
 };

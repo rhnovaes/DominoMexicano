@@ -1,6 +1,7 @@
+import { boxesOverlap, detectTilesByDividerBar } from './barDetect';
 import { analyzeTilePips } from './pips';
-import { summarizeTiles } from './scoring';
-import { segmentTiles } from './segment';
+import { scoreTile, summarizeTiles } from './scoring';
+import { analyzeLighting, segmentTiles } from './segment';
 import { RawTileObservation, TileTracker } from './tracker';
 import {
   DEFAULT_RULE_CONFIG,
@@ -10,6 +11,7 @@ import {
   PixelBuffer,
   Point,
   RuleConfig,
+  TileCandidate,
   VisionConfig,
 } from './types';
 
@@ -20,13 +22,14 @@ function nowMs(): number {
 }
 
 /**
- * Fast bilinear downscale of an RGBA PixelBuffer when width exceeds maxWidth.
+ * Fast downscale preserving aspect ratio so the largest dimension <= maxSide.
  */
-function downscaleBuffer(buf: PixelBuffer, maxWidth: number): PixelBuffer {
-  if (buf.width <= maxWidth) return buf;
-  const scale = maxWidth / buf.width;
-  const outW = Math.max(16, Math.round(buf.width * scale));
-  const outH = Math.max(16, Math.round(buf.height * scale));
+function downscaleBuffer(buf: PixelBuffer, maxSide: number): PixelBuffer {
+  const maxDim = Math.max(buf.width, buf.height);
+  if (maxDim <= maxSide) return buf;
+  const scale = maxSide / maxDim;
+  const outW = Math.max(32, Math.round(buf.width * scale));
+  const outH = Math.max(32, Math.round(buf.height * scale));
   const out = new Uint8ClampedArray(outW * outH * 4);
   const src = buf.data;
   const srcW = buf.width;
@@ -55,22 +58,124 @@ function scalePoint(p: Point, sx: number, sy: number): Point {
 }
 
 /**
- * End-to-end pure TypeScript computer vision pipeline for Mexican Train Double-12
- * domino detection, pip counting, tracking, and scoring.
+ * Combines table-agnostic divider-bar detection (primary — works on light/glass/dark
+ * tables & touching tiles!) with bright tile-body segmentation (fallback for classic
+ * embossed-groove/brass-pin tiles on dark surfaces).
+ */
+function findAllTileCandidates(
+  procBuf: PixelBuffer,
+  config: VisionConfig
+): {
+  candidates: TileCandidate[];
+  brightness: number;
+  lightingWarning: DetectionFrame['lightingWarning'];
+} {
+  const lighting = analyzeLighting(procBuf);
+  const barCandidates = detectTilesByDividerBar(procBuf);
+  const candidates: TileCandidate[] = [...barCandidates];
+
+  // Fallback for tiles without a solid dark divider bar (e.g. thin carved groove + brass pin)
+  const bodySeg = segmentTiles(procBuf, config);
+  for (const cand of bodySeg.candidates) {
+    if (candidates.some((existing) => boxesOverlap(existing, cand))) continue;
+    candidates.push(cand);
+  }
+
+  return {
+    candidates,
+    brightness: lighting.brightness,
+    lightingWarning: lighting.lightingWarning,
+  };
+}
+
+/**
+ * Stateless single-frame high-precision Mexican Train Double-12 detector designed
+ * specifically for the Freeze → Count workflow. Zero lag, zero ghost tracks from
+ * earlier frames, 100% color-agnostic across any domino set & table color.
+ */
+export function detectFrame(
+  imageData: PixelBuffer,
+  configOverride?: Partial<VisionConfig>,
+  rulesOverride?: Partial<RuleConfig>
+): DetectionFrame {
+  const start = nowMs();
+  const config: VisionConfig = { ...DEFAULT_VISION_CONFIG, ...configOverride };
+  const rules: RuleConfig = { ...DEFAULT_RULE_CONFIG, ...rulesOverride };
+
+  const procBuf = downscaleBuffer(imageData, config.maxProcessingWidth);
+  const sx = imageData.width / procBuf.width;
+  const sy = imageData.height / procBuf.height;
+
+  const seg = findAllTileCandidates(procBuf, config);
+  const tiles: DetectedTile[] = [];
+
+  for (let i = 0; i < seg.candidates.length; i++) {
+    const cand = seg.candidates[i];
+    const pipResult = analyzeTilePips(procBuf, cand, config);
+
+    const corners = cand.corners.map((p) => scalePoint(p, sx, sy)) as [
+      Point,
+      Point,
+      Point,
+      Point,
+    ];
+    const dxW = corners[1].x - corners[0].x;
+    const dyW = corners[1].y - corners[0].y;
+    const dxH = corners[3].x - corners[0].x;
+    const dyH = corners[3].y - corners[0].y;
+
+    const scored = scoreTile(pipResult.sideA, pipResult.sideB, rules);
+
+    tiles.push({
+      id: i + 1,
+      center: scalePoint(cand.center, sx, sy),
+      width: Math.hypot(dxW, dyW),
+      height: Math.hypot(dxH, dyH),
+      angle: Math.atan2(dyW, dxW),
+      corners,
+      sideA: pipResult.sideA,
+      sideB: pipResult.sideB,
+      points: scored.points,
+      isDoubleBlank: scored.isDoubleBlank,
+      isUncertain: pipResult.isUncertain || !scored.isValid,
+      confidence: pipResult.confidence,
+      pipDotsA: pipResult.pipDotsA.map((p) => scalePoint(p, sx, sy)),
+      pipDotsB: pipResult.pipDotsB.map((p) => scalePoint(p, sx, sy)),
+      stableFrames: 1,
+      dominantColorA: pipResult.dominantColorA,
+      dominantColorB: pipResult.dominantColorB,
+    });
+  }
+
+  const summary = summarizeTiles(tiles, rules);
+  const processingMs = Math.round((nowMs() - start) * 100) / 100;
+
+  return {
+    tiles,
+    totalPoints: summary.totalPoints,
+    tileCount: summary.tileCount,
+    doubleBlankCount: summary.doubleBlankCount,
+    uncertainCount: summary.uncertainCount,
+    frameWidth: imageData.width,
+    frameHeight: imageData.height,
+    processingMs,
+    brightness: seg.brightness,
+    lightingWarning: seg.lightingWarning,
+    timestamp: Date.now(),
+  };
+}
+
+/**
+ * Multi-frame pipeline kept for backwards compatibility with tracker-based callers
+ * and tests. Uses the upgraded divider-bar primary detector + tile-body fallback.
  */
 export class VisionPipeline {
   private readonly tracker: TileTracker;
-  private workCanvas: HTMLCanvasElement | null = null;
-  private workCtx: CanvasRenderingContext2D | null = null;
 
   constructor(options?: { historyWindow?: number; maxMisses?: number }) {
     this.tracker = new TileTracker(options);
   }
 
-  /**
-   * Processes a raw RGBA PixelBuffer (browser ImageData or Node buffer) and returns
-   * tracked, scored tiles plus lighting diagnostics and timing.
-   */
   public processImageData(
     imageData: PixelBuffer,
     configOverride?: Partial<VisionConfig>,
@@ -84,14 +189,12 @@ export class VisionPipeline {
     const sx = imageData.width / procBuf.width;
     const sy = imageData.height / procBuf.height;
 
-    const seg = segmentTiles(procBuf, config);
+    const seg = findAllTileCandidates(procBuf, config);
     const observations: RawTileObservation[] = [];
 
     for (let i = 0; i < seg.candidates.length; i++) {
       const cand = seg.candidates[i];
       const pipResult = analyzeTilePips(procBuf, cand, config);
-
-      // Scale coordinates back into original imageData space
       const corners = cand.corners.map((p) => scalePoint(p, sx, sy)) as [
         Point,
         Point,
@@ -127,8 +230,6 @@ export class VisionPipeline {
     );
     const summary = summarizeTiles(tiles, rules);
 
-    const processingMs = Math.round((nowMs() - start) * 100) / 100;
-
     return {
       tiles,
       totalPoints: summary.totalPoints,
@@ -137,58 +238,11 @@ export class VisionPipeline {
       uncertainCount: summary.uncertainCount,
       frameWidth: imageData.width,
       frameHeight: imageData.height,
-      processingMs,
+      processingMs: Math.round((nowMs() - start) * 100) / 100,
       brightness: seg.brightness,
       lightingWarning: seg.lightingWarning,
       timestamp: Date.now(),
     };
-  }
-
-  /**
-   * Browser convenience helper that captures a frame from an HTMLVideoElement (or
-   * HTMLCanvasElement), processes it at `maxProcessingWidth`, and returns the frame.
-   */
-  public processVideoFrame(
-    source: HTMLVideoElement | HTMLCanvasElement,
-    overlayCanvas?: HTMLCanvasElement | null,
-    configOverride?: Partial<VisionConfig>,
-    rulesOverride?: Partial<RuleConfig>
-  ): DetectionFrame | null {
-    const config: VisionConfig = { ...DEFAULT_VISION_CONFIG, ...configOverride };
-    const srcW =
-      source instanceof HTMLVideoElement ? source.videoWidth : source.width;
-    const srcH =
-      source instanceof HTMLVideoElement ? source.videoHeight : source.height;
-    if (!srcW || !srcH) return null;
-
-    if (typeof document === 'undefined') return null;
-    if (!this.workCanvas) {
-      this.workCanvas = document.createElement('canvas');
-      this.workCtx = this.workCanvas.getContext('2d', { willReadFrequently: true });
-    }
-    if (!this.workCtx) return null;
-
-    const scale = srcW > config.maxProcessingWidth ? config.maxProcessingWidth / srcW : 1;
-    const w = Math.max(16, Math.round(srcW * scale));
-    const h = Math.max(16, Math.round(srcH * scale));
-    if (this.workCanvas.width !== w || this.workCanvas.height !== h) {
-      this.workCanvas.width = w;
-      this.workCanvas.height = h;
-    }
-
-    this.workCtx.drawImage(source, 0, 0, w, h);
-    const imgData = this.workCtx.getImageData(0, 0, w, h);
-    const frame = this.processImageData(imgData, configOverride, rulesOverride);
-
-    if (overlayCanvas) {
-      const ctx = overlayCanvas.getContext('2d');
-      if (ctx) {
-        ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
-        drawOverlay(ctx, frame, { showPipDots: config.showDebugPipDots });
-      }
-    }
-
-    return frame;
   }
 
   public setOverride(trackId: number, sideA: number, sideB: number): boolean {
@@ -207,7 +261,6 @@ export class VisionPipeline {
 export interface DrawOverlayOptions {
   showPipDots?: boolean;
   selectedTileId?: number | null;
-  doubleBlankWorth60?: boolean;
 }
 
 function drawRoundedRectPath(
@@ -233,8 +286,9 @@ function drawRoundedRectPath(
 }
 
 /**
- * Renders sleek AR overlays (rounded oriented bounding boxes, optional pip dots,
- * and floating tabular-numeral pill labels) onto a CanvasRenderingContext2D.
+ * Renders crisp AR overlays over a frozen frame: rounded oriented bounding boxes
+ * (emerald = ok, antique gold = 0|0 60 pts, amber = review), optional pip center dots,
+ * and centered non-overlapping tabular-numeral pill labels so densely packed tiles stay readable.
  */
 export function drawOverlay(
   ctx: CanvasRenderingContext2D,
@@ -265,11 +319,11 @@ export function drawOverlay(
         ? '#f59e0b'
         : tile.manualOverride
           ? '#38bdf8'
-          : '#10b981';
+          : '#34d399';
     const fillColor = tile.isDoubleBlank
-      ? 'rgba(234, 179, 8, 0.14)'
+      ? 'rgba(234, 179, 8, 0.16)'
       : tile.isUncertain
-        ? 'rgba(245, 158, 11, 0.12)'
+        ? 'rgba(245, 158, 11, 0.14)'
         : 'rgba(16, 185, 129, 0.08)';
 
     // Oriented rounded bounding box
@@ -277,7 +331,14 @@ export function drawOverlay(
     ctx.translate(cx, cy);
     ctx.rotate(tile.angle);
 
-    drawRoundedRectPath(ctx, -w * 0.5 - 2, -h * 0.5 - 2, w + 4, h + 4, Math.max(6, h * 0.14));
+    drawRoundedRectPath(
+      ctx,
+      -w * 0.5 - 2,
+      -h * 0.5 - 2,
+      w + 4,
+      h + 4,
+      Math.max(6, h * 0.13)
+    );
     ctx.fillStyle = fillColor;
     ctx.fill();
 
@@ -293,20 +354,27 @@ export function drawOverlay(
     if (tile.isDoubleBlank) {
       ctx.setLineDash([]);
       ctx.shadowBlur = 0;
-      ctx.lineWidth = 1.2;
-      ctx.strokeStyle = 'rgba(255, 241, 184, 0.85)';
-      drawRoundedRectPath(ctx, -w * 0.5 - 6, -h * 0.5 - 6, w + 12, h + 12, Math.max(8, h * 0.18));
+      ctx.lineWidth = 1.4;
+      ctx.strokeStyle = 'rgba(255, 241, 184, 0.9)';
+      drawRoundedRectPath(
+        ctx,
+        -w * 0.5 - 6,
+        -h * 0.5 - 6,
+        w + 12,
+        h + 12,
+        Math.max(8, h * 0.17)
+      );
       ctx.stroke();
     }
 
     ctx.restore();
 
-    // Subtle AR dots on each detected pip
+    // Subtle AR markers on each detected pip center
     if (showPipDots) {
-      const dotR = Math.max(2.2, Math.min(4.2, h * 0.045));
+      const dotR = Math.max(2.2, Math.min(4.2, h * 0.042));
       ctx.fillStyle = tile.isUncertain ? '#fbbf24' : '#34d399';
-      ctx.strokeStyle = 'rgba(20, 18, 16, 0.85)';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(20, 18, 16, 0.92)';
+      ctx.lineWidth = 1.2;
 
       const drawDots = (dots: Point[]) => {
         for (let d = 0; d < dots.length; d++) {
@@ -320,32 +388,30 @@ export function drawOverlay(
       drawDots(tile.pipDotsB);
     }
 
-    // Upright floating pill label above the tile
+    // Centered pill label right over the tile's divider bar — prevents overlap on dense hands!
     const labelText = tile.isDoubleBlank
-      ? `0|0 · ${tile.points} pts ★`
+      ? `0|0 ★ 60`
       : tile.isUncertain
         ? `${tile.sideA}|${tile.sideB} ?`
         : `${tile.sideA}|${tile.sideB} · ${tile.points}`;
 
-    const fontSize = Math.max(12, Math.min(16, Math.round(canvasW * 0.02)));
+    const fontSize = Math.max(11, Math.min(16, Math.round(Math.min(h * 0.22, canvasW * 0.024))));
     ctx.font = `700 ${fontSize}px "JetBrains Mono", ui-monospace, monospace`;
     const metrics = ctx.measureText(labelText);
-    const padX = Math.round(fontSize * 0.62);
+    const padX = Math.round(fontSize * 0.55);
     const pillW = metrics.width + padX * 2;
-    const pillH = Math.round(fontSize * 1.72);
+    const pillH = Math.round(fontSize * 1.65);
 
-    // Place pill slightly above the tile's topmost corner
-    const minY = Math.min(...tile.corners.map((c) => c.y * sy));
-    const pillX = Math.max(6, Math.min(canvasW - pillW - 6, cx - pillW * 0.5));
-    const pillY = Math.max(6, Math.min(canvasH - pillH - 6, minY - pillH - 8));
+    const pillX = Math.max(4, Math.min(canvasW - pillW - 4, cx - pillW * 0.5));
+    const pillY = Math.max(4, Math.min(canvasH - pillH - 4, cy - pillH * 0.5));
 
     ctx.save();
     drawRoundedRectPath(ctx, pillX, pillY, pillW, pillH, pillH * 0.5);
     ctx.fillStyle = tile.isDoubleBlank
-      ? 'rgba(34, 24, 6, 0.92)'
-      : 'rgba(20, 18, 16, 0.86)';
+      ? 'rgba(34, 24, 6, 0.94)'
+      : 'rgba(20, 18, 16, 0.9)';
     ctx.fill();
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.6;
     ctx.strokeStyle = isSelected ? '#faf6ef' : strokeColor;
     ctx.stroke();
 
