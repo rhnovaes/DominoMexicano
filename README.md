@@ -1,6 +1,6 @@
 # Mexican Train · v6
 
-[Open the mobile scorekeeper](https://rhnovaes.github.io/DominoMexicano/)
+[Open the mobile scorekeeper](https://rhnovaes.github.io/MexicanTrain/)
 
 A double-twelve domino counter for phones. It reads tiles from a single camera frame, keeps a running score and shows the starting double for each of 13 rounds. English and Portuguese are selected from the browser's language preferences, with English as the fallback.
 
