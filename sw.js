@@ -1,7 +1,7 @@
 // Build-time substitutions are made by scripts/prepare-offline.mjs.
-const CACHE_NAME = 'domino-mexicano-v7.1-ec318191c9f527ed';
+const CACHE_NAME = 'domino-mexicano-v7.1-59f04be130d6b1de';
 const scope = self.registration.scope;
-const files = ["index.html", "manifest.webmanifest", "manifest.pt.webmanifest", "assets/detect.worker-DMnqrtVO.js", "assets/index-AISi6dps.js", "assets/index-l5BaevLi.css", "assets/twelve-180.png", "assets/twelve-192.png", "assets/twelve-512.png", "assets/twelve-maskable.png"].map(path => new URL(path, scope).href);
+const files = ["index.html", "manifest.webmanifest", "manifest.pt.webmanifest", "assets/detect.worker-DMnqrtVO.js", "assets/index-B-E0UiSB.js", "assets/index-wXzYLHHz.css", "assets/twelve-180.png", "assets/twelve-192.png", "assets/twelve-512.png", "assets/twelve-maskable.png"].map(path => new URL(path, scope).href);
 const index = new URL('index.html', scope).href;
 
 self.addEventListener('install', event => {
