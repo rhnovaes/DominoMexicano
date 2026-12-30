@@ -642,3 +642,50 @@ describe('Crowded hands on a mobile camera', () => {
     expect(detectFrame(buf)).toMatchObject({ tileCount: 1, totalPoints: 60 });
   });
 });
+
+describe('Perspective and sampling', () => {
+  // The projection compresses the vertical direction and shears both axes.
+  // Its inverse is independent of the detector and the pip colors.
+  function project(source: PixelBuffer, shift: number, compression: number): PixelBuffer {
+    const { width, height } = source;
+    const result = makeBuffer(width, height, [165, 160, 150]);
+    for (let y = 0; y < height; y++) {
+      const v = (y - height / 2) / compression;
+      const sy = Math.round(height / 2 + v);
+      if (sy < 0 || sy >= height) continue;
+      for (let x = 0; x < width; x++) {
+        const sx = Math.round(x - shift - v * 0.24);
+        if (sx < 0 || sx >= width) continue;
+        const i = (sy * width + sx) * 4;
+        const j = (y * width + x) * 4;
+        for (let k = 0; k < 3; k++) result.data[j + k] = source.data[i + k];
+      }
+    }
+    return result;
+  }
+
+  it.each([0, 1, 3])('reads touching monochrome tiles under shear at shift %i', shift => {
+    const source = makeBuffer(1280, 840, [165, 160, 150]);
+    const faces = [[0, 11], [7, 10], [12, 4]];
+    faces.forEach(([sideA, sideB], index) => {
+      drawSynthTile(source, {
+        cx: 640, cy: 300 + 120 * index, tileW: 240, tileH: 120,
+        angleRad: 0, sideA, sideB, colorA: [24, 24, 24], colorB: [24, 24, 24],
+      });
+    });
+    const frame = detectFrame(project(source, shift, 0.68));
+    const tiles = frame.tiles.sort((a, b) => a.center.y - b.center.y);
+    expect(tiles.map(t => [t.sideA, t.sideB])).toEqual(faces);
+    expect(tiles[0].corners[3].x - tiles[0].corners[0].x).toBeGreaterThan(15);
+    expect(tiles[2].pipDotsA).toHaveLength(12);
+  });
+
+  it('keeps a sparse double blank with no ellipse evidence', () => {
+    const source = makeBuffer(820, 600, [180, 176, 160]);
+    drawSynthTile(source, {
+      cx: 405, cy: 295, tileW: 160, tileH: 80, angleRad: 0.61,
+      sideA: 0, sideB: 0, colorA: [0, 0, 0], colorB: [0, 0, 0],
+    });
+    expect(detectFrame(source)).toMatchObject({ tileCount: 1, totalPoints: 60 });
+  });
+});

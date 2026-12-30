@@ -86,26 +86,6 @@ function rollingMode(history: number[]): number {
   return bestVal;
 }
 
-function buildCornersFromPose(
-  center: Point,
-  width: number,
-  height: number,
-  angle: number
-): [Point, Point, Point, Point] {
-  const hw = width * 0.5;
-  const hh = height * 0.5;
-  const ux = Math.cos(angle);
-  const uy = Math.sin(angle);
-  const vx = -uy;
-  const vy = ux;
-  return [
-    { x: center.x - ux * hw - vx * hh, y: center.y - uy * hw - vy * hh },
-    { x: center.x + ux * hw - vx * hh, y: center.y + uy * hw - vy * hh },
-    { x: center.x + ux * hw + vx * hh, y: center.y + uy * hw + vy * hh },
-    { x: center.x - ux * hw + vx * hh, y: center.y - uy * hw + vy * hh },
-  ];
-}
-
 export interface TileTrackerOptions {
   /** Number of recent frames used for mode stabilization of (sideA, sideB). */
   historyWindow?: number;
@@ -194,7 +174,14 @@ export class TileTracker {
       tr.width = lerp(tr.width, ob.width, alpha);
       tr.height = lerp(tr.height, ob.height, alpha);
       tr.angle = lerpAngle(tr.angle, obsAngle, alpha);
-      tr.corners = buildCornersFromPose(tr.center, tr.width, tr.height, tr.angle);
+      // Smooth corresponding projected corners, retaining perspective shear.
+      for (let i = 0; i < 4; i++) {
+        const target = ob.corners[(i + (flipped ? 2 : 0)) % 4];
+        tr.corners[i] = {
+          x: lerp(tr.corners[i].x, target.x, alpha),
+          y: lerp(tr.corners[i].y, target.y, alpha),
+        };
+      }
 
       tr.sideAHistory.push(obsSideA);
       tr.sideBHistory.push(obsSideB);

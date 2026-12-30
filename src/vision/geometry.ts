@@ -140,8 +140,8 @@ function aabbDisjoint(a: ReadonlyArray<Point>, b: ReadonlyArray<Point>): boolean
  * Computes exact overlap metrics between two oriented domino bounding boxes.
  */
 export function computeObbOverlap(a: TileCandidate, b: TileCandidate): OverlapMetrics {
-  const areaA = Math.max(1e-6, a.width * a.height);
-  const areaB = Math.max(1e-6, b.width * b.height);
+  const areaA = Math.max(1e-6, polygonArea(a.corners));
+  const areaB = Math.max(1e-6, polygonArea(b.corners));
 
   if (aabbDisjoint(a.corners, b.corners)) {
     return {
@@ -177,16 +177,14 @@ export function computeObbOverlap(a: TileCandidate, b: TileCandidate): OverlapMe
  * Returns true if point `p` lies inside the oriented bounding box `box`
  * (optionally shrunk or expanded by `marginRatio` of each half-extent).
  */
-export function pointInObb(p: Point, box: TileCandidate, marginRatio = 0): boolean {
+export function pointInObb(p: Point, box: Pick<TileCandidate, 'center' | 'corners'>, marginRatio = 0): boolean {
   const dx = p.x - box.center.x;
   const dy = p.y - box.center.y;
-  const cos = Math.cos(-box.angle);
-  const sin = Math.sin(-box.angle);
-  const lx = dx * cos - dy * sin;
-  const ly = dx * sin + dy * cos;
-  const hw = box.width * 0.5 * (1 + marginRatio);
-  const hh = box.height * 0.5 * (1 + marginRatio);
-  return Math.abs(lx) <= hw && Math.abs(ly) <= hh;
+  const [a, b, , d] = box.corners;
+  const ux = b.x - a.x, uy = b.y - a.y;
+  const vx = d.x - a.x, vy = d.y - a.y;
+  const limit = Math.abs(ux * vy - uy * vx) * 0.5 * (1 + marginRatio);
+  return limit > 0 && Math.abs(dx * vy - dy * vx) <= limit && Math.abs(dy * ux - dx * uy) <= limit;
 }
 
 export interface ScoredTileCandidate {

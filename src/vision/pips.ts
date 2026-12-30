@@ -49,10 +49,11 @@ function getTileAxes(cand: TileCandidate): {
   vx: number;
   vy: number;
 } {
-  const ux = Math.cos(cand.angle);
-  const uy = Math.sin(cand.angle);
-  const vx = -uy;
-  const vy = ux;
+  const [a, b, , d] = cand.corners;
+  const ux = (b.x - a.x) / cand.width;
+  const uy = (b.y - a.y) / cand.width;
+  const vx = (d.x - a.x) / cand.height;
+  const vy = (d.y - a.y) / cand.height;
   return { ux, uy, vx, vy };
 }
 
@@ -417,7 +418,7 @@ function splitMergedBlob(
       const okParts = parts.filter((p) => {
         const pmaj = Math.max(p.w, p.h);
         const pmin = Math.max(1, Math.min(p.w, p.h));
-        return pmaj / pmin <= 1.7 && p.area >= 70;
+        return pmaj / pmin <= 1.7 && p.area >= 70 && p.area <= 1200;
       });
       // A partial split would discard any still-connected pair in the
       // middle of a row. Keep the entire blob for the distance transform.
@@ -715,11 +716,12 @@ function analyzeHalf(
     const minor = Math.min(b.w, b.h);
     const major = Math.max(b.w, b.h);
     if (minor < 11) return false;
+    // Thin, curved border fragments have very little ink in their box.
     const touchesEdge =
       b.minX === 0 || b.maxX === gw - 1 || b.minY === 0 || b.maxY === gh - 1;
     if (
       touchesEdge &&
-      (minor < 13 || (b.area < 500 && major / minor > 2.2) || b.area < 220)
+      (b.area < b.w * b.h * 0.25 || minor < 13 || (b.area < 500 && major / minor > 2.2) || b.area < 220)
     ) {
       return false;
     }
@@ -755,6 +757,11 @@ function analyzeHalf(
       refSingleArea
     );
     for (const s of splits) {
+      // A bevel or cast shadow can split into a row of false peaks. A real
+      // pip must have room for its center inside the face after rectification.
+      const edgeX = Math.min(s.x, patchW - s.x);
+      const edgeY = Math.min(s.y, CANONICAL_PATCH_H - s.y);
+      if (edgeX < 15 || edgeY < 15 || (edgeX < 18 && edgeY < 20 && s.score < bgLum * 0.9) || s.radius < 5) continue;
       blobs.push({
         x: s.x,
         y: s.y,

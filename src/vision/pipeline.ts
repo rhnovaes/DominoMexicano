@@ -5,7 +5,7 @@ import {
 } from './geometry';
 import { analyzeTilePips } from './pips';
 import { scoreTile, summarizeTiles } from './scoring';
-import { analyzeLighting, segmentTiles } from './segment';
+import { segmentTiles } from './segment';
 import { RawTileObservation, TileTracker } from './tracker';
 import {
   DEFAULT_RULE_CONFIG,
@@ -32,25 +32,36 @@ function downscaleBuffer(buf: PixelBuffer, maxSide: number): PixelBuffer {
   const maxDim = Math.max(buf.width, buf.height);
   if (maxDim <= maxSide) return buf;
   const scale = maxSide / maxDim;
-  const outW = Math.max(32, Math.round(buf.width * scale));
-  const outH = Math.max(32, Math.round(buf.height * scale));
+  const outW = Math.max(1, Math.round(buf.width * scale));
+  const outH = Math.max(1, Math.round(buf.height * scale));
   const out = new Uint8ClampedArray(outW * outH * 4);
   const src = buf.data;
   const srcW = buf.width;
   const srcH = buf.height;
 
+  // Average the source footprint instead of picking its top-left pixel.
+  // Disjoint bins keep the cost linear and avoid another full-frame buffer.
   for (let y = 0; y < outH; y++) {
-    const sy = Math.min(srcH - 1, Math.floor((y / outH) * srcH));
-    const srcRow = sy * srcW * 4;
-    const dstRow = y * outW * 4;
+    const top = Math.round(y * srcH / outH);
+    const bottom = Math.round((y + 1) * srcH / outH);
     for (let x = 0; x < outW; x++) {
-      const sx = Math.min(srcW - 1, Math.floor((x / outW) * srcW));
-      const si = srcRow + sx * 4;
-      const di = dstRow + x * 4;
-      out[di] = src[si];
-      out[di + 1] = src[si + 1];
-      out[di + 2] = src[si + 2];
-      out[di + 3] = src[si + 3];
+      const left = Math.round(x * srcW / outW);
+      const right = Math.round((x + 1) * srcW / outW);
+      let r = 0, g = 0, b = 0;
+      for (let j = top; j < bottom; j++) {
+        let i = (j * srcW + left) * 4;
+        for (let k = left; k < right; k++, i += 4) {
+          r += src[i];
+          g += src[i + 1];
+          b += src[i + 2];
+        }
+      }
+      const count = (bottom - top) * (right - left);
+      const dest = (y * outW + x) * 4;
+      out[dest] = r / count;
+      out[dest + 1] = g / count;
+      out[dest + 2] = b / count;
+      out[dest + 3] = 255;
     }
   }
 
@@ -58,7 +69,7 @@ function downscaleBuffer(buf: PixelBuffer, maxSide: number): PixelBuffer {
 }
 
 function scalePoint(p: Point, sx: number, sy: number): Point {
-  return { x: p.x * sx, y: p.y * sy };
+  return { x: (p.x + 0.5) * sx - 0.5, y: (p.y + 0.5) * sy - 0.5 };
 }
 
 /**
@@ -74,7 +85,6 @@ function findAllTileCandidates(
   brightness: number;
   lightingWarning: DetectionFrame['lightingWarning'];
 } {
-  const lighting = analyzeLighting(procBuf);
   const scored: ScoredTileCandidate[] = detectScoredDividerBarCandidates(procBuf);
 
   // Fallback for tiles without a solid dark divider bar (e.g. thin carved groove + brass pin).
@@ -93,16 +103,45 @@ function findAllTileCandidates(
 
   return {
     candidates,
-    brightness: lighting.brightness,
-    lightingWarning: lighting.lightingWarning,
+    brightness: bodySeg.brightness,
+    lightingWarning: bodySeg.lightingWarning,
   };
 }
 
-/**
- * Stateless single-frame high-precision Mexican Train Double-12 detector designed
- * specifically for the Freeze → Count workflow. Zero lag, zero ghost tracks from
- * earlier frames, 100% color-agnostic across any domino set & table color.
- */
+/** Locate dividers on a bounded image, then sample only the accepted tile
+ * patches at camera resolution. Share the geometry with tracker callers. */
+function observeFrame(imageData: PixelBuffer, config: VisionConfig) {
+  const procBuf = downscaleBuffer(imageData, config.maxProcessingWidth);
+  const sx = imageData.width / procBuf.width;
+  const sy = imageData.height / procBuf.height;
+  const { candidates, brightness, lightingWarning } = findAllTileCandidates(procBuf, config);
+  const observations = candidates.map((cand): RawTileObservation => {
+    const corners = cand.corners.map(p => scalePoint(p, sx, sy)) as TileCandidate['corners'];
+    const [a, b, , d] = corners;
+    const pose = {
+      center: scalePoint(cand.center, sx, sy),
+      corners,
+      width: Math.hypot(b.x - a.x, b.y - a.y),
+      height: Math.hypot(d.x - a.x, d.y - a.y),
+      angle: Math.atan2(b.y - a.y, b.x - a.x),
+    };
+    const pips = analyzeTilePips(imageData, { ...cand, ...pose }, config);
+    return {
+      ...pose,
+      sideA: pips.sideA,
+      sideB: pips.sideB,
+      isUncertain: pips.isUncertain,
+      confidence: pips.confidence,
+      pipDotsA: pips.pipDotsA,
+      pipDotsB: pips.pipDotsB,
+      dominantColorA: pips.dominantColorA,
+      dominantColorB: pips.dominantColorB,
+    };
+  });
+  return { observations, brightness, lightingWarning };
+}
+
+/** Analyze the frozen frame without carrying detections across captures. */
 export function detectFrame(
   imageData: PixelBuffer,
   configOverride?: Partial<VisionConfig>,
@@ -112,50 +151,18 @@ export function detectFrame(
   const config: VisionConfig = { ...DEFAULT_VISION_CONFIG, ...configOverride };
   const rules: RuleConfig = { ...DEFAULT_RULE_CONFIG, ...rulesOverride };
 
-  const procBuf = downscaleBuffer(imageData, config.maxProcessingWidth);
-  const sx = imageData.width / procBuf.width;
-  const sy = imageData.height / procBuf.height;
-
-  const seg = findAllTileCandidates(procBuf, config);
-  const tiles: DetectedTile[] = [];
-
-  for (let i = 0; i < seg.candidates.length; i++) {
-    const cand = seg.candidates[i];
-    const pipResult = analyzeTilePips(procBuf, cand, config);
-
-    const corners = cand.corners.map((p) => scalePoint(p, sx, sy)) as [
-      Point,
-      Point,
-      Point,
-      Point,
-    ];
-    const dxW = corners[1].x - corners[0].x;
-    const dyW = corners[1].y - corners[0].y;
-    const dxH = corners[3].x - corners[0].x;
-    const dyH = corners[3].y - corners[0].y;
-
-    const scored = scoreTile(pipResult.sideA, pipResult.sideB, rules);
-
-    tiles.push({
+  const seg = observeFrame(imageData, config);
+  const tiles = seg.observations.map((observation, i): DetectedTile => {
+    const scored = scoreTile(observation.sideA, observation.sideB, rules);
+    return {
+      ...observation,
       id: i + 1,
-      center: scalePoint(cand.center, sx, sy),
-      width: Math.hypot(dxW, dyW),
-      height: Math.hypot(dxH, dyH),
-      angle: Math.atan2(dyW, dxW),
-      corners,
-      sideA: pipResult.sideA,
-      sideB: pipResult.sideB,
       points: scored.points,
       isDoubleBlank: scored.isDoubleBlank,
-      isUncertain: pipResult.isUncertain || !scored.isValid,
-      confidence: pipResult.confidence,
-      pipDotsA: pipResult.pipDotsA.map((p) => scalePoint(p, sx, sy)),
-      pipDotsB: pipResult.pipDotsB.map((p) => scalePoint(p, sx, sy)),
+      isUncertain: observation.isUncertain || !scored.isValid,
       stableFrames: 1,
-      dominantColorA: pipResult.dominantColorA,
-      dominantColorB: pipResult.dominantColorB,
-    });
-  }
+    };
+  });
 
   const summary = summarizeTiles(tiles, rules);
   const processingMs = Math.round((nowMs() - start) * 100) / 100;
@@ -195,46 +202,9 @@ export class VisionPipeline {
     const config: VisionConfig = { ...DEFAULT_VISION_CONFIG, ...configOverride };
     const rules: RuleConfig = { ...DEFAULT_RULE_CONFIG, ...rulesOverride };
 
-    const procBuf = downscaleBuffer(imageData, config.maxProcessingWidth);
-    const sx = imageData.width / procBuf.width;
-    const sy = imageData.height / procBuf.height;
-
-    const seg = findAllTileCandidates(procBuf, config);
-    const observations: RawTileObservation[] = [];
-
-    for (let i = 0; i < seg.candidates.length; i++) {
-      const cand = seg.candidates[i];
-      const pipResult = analyzeTilePips(procBuf, cand, config);
-      const corners = cand.corners.map((p) => scalePoint(p, sx, sy)) as [
-        Point,
-        Point,
-        Point,
-        Point,
-      ];
-      const dxW = corners[1].x - corners[0].x;
-      const dyW = corners[1].y - corners[0].y;
-      const dxH = corners[3].x - corners[0].x;
-      const dyH = corners[3].y - corners[0].y;
-
-      observations.push({
-        center: scalePoint(cand.center, sx, sy),
-        width: Math.hypot(dxW, dyW),
-        height: Math.hypot(dxH, dyH),
-        angle: Math.atan2(dyW, dxW),
-        corners,
-        sideA: pipResult.sideA,
-        sideB: pipResult.sideB,
-        confidence: pipResult.confidence,
-        isUncertain: pipResult.isUncertain,
-        pipDotsA: pipResult.pipDotsA.map((p) => scalePoint(p, sx, sy)),
-        pipDotsB: pipResult.pipDotsB.map((p) => scalePoint(p, sx, sy)),
-        dominantColorA: pipResult.dominantColorA,
-        dominantColorB: pipResult.dominantColorB,
-      });
-    }
-
+    const seg = observeFrame(imageData, config);
     const tiles: DetectedTile[] = this.tracker.update(
-      observations,
+      seg.observations,
       config.trackingSmoothing,
       rules
     );
@@ -339,7 +309,13 @@ export function drawOverlay(
     // Oriented rounded bounding box
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.rotate(tile.angle);
+    // Keep the rounded outline aligned with both projected axes.
+    const [a, b, , d] = tile.corners;
+    ctx.transform(
+      (b.x - a.x) * sx / w, (b.y - a.y) * sy / w,
+      (d.x - a.x) * sx / h, (d.y - a.y) * sy / h,
+      0, 0
+    );
 
     drawRoundedRectPath(
       ctx,

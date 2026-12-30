@@ -57,11 +57,11 @@ export interface PipBlob {
 
 export interface TileCandidate {
   center: Point;
-  /** Major axis length (always >= height). */
+  /** Projected length along the two halves. */
   width: number;
-  /** Minor axis length. */
+  /** Projected length along the divider. */
   height: number;
-  /** Orientation of the major axis in radians, normalized to [-pi/2, pi/2]. */
+  /** Direction from side A toward side B in radians. */
   angle: number;
   /** Ordered corners in image coordinates: [TL, TR, BR, BL]. */
   corners: [Point, Point, Point, Point];

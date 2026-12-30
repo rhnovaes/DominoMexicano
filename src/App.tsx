@@ -32,6 +32,7 @@ import {
   DetectedTile,
   Point,
   drawOverlay,
+  pointInObb,
   scoreTile,
   summarizeTiles,
 } from './vision';
@@ -89,23 +90,16 @@ function hitTestStageTile(
   let best: DetectedTile | null = null;
   let bestDist = Infinity;
 
+  const point = {
+    x: ((mirrored ? stageW - tapX : tapX) - t.offsetX) / t.scaleX,
+    y: (tapY - t.offsetY) / t.scaleY,
+  };
   for (const tile of frame.tiles) {
-    const rawCx = t.offsetX + tile.center.x * t.scaleX;
-    const cx = mirrored ? stageW - rawCx : rawCx;
-    const cy = t.offsetY + tile.center.y * t.scaleY;
-    const angle = mirrored ? -tile.angle : tile.angle;
-
-    const dx = tapX - cx;
-    const dy = tapY - cy;
-    const cos = Math.cos(-angle);
-    const sin = Math.sin(-angle);
-    const localX = dx * cos - dy * sin;
-    const localY = dx * sin + dy * cos;
-
-    const hw = tile.width * scale * 0.5 + 14;
-    const hh = tile.height * scale * 0.5 + 14;
-    if (Math.abs(localX) <= hw && Math.abs(localY) <= hh) {
-      const dist = Math.hypot(dx, dy);
+    // Prefer a direct hit on the projected face over nearby touch padding.
+    const direct = pointInObb(point, tile);
+    if (direct || pointInObb(point, tile, 28 / (tile.height * scale))) {
+      const dist = Math.hypot(point.x - tile.center.x, point.y - tile.center.y)
+        + (direct ? 0 : frame.frameWidth + frame.frameHeight);
       if (dist < bestDist) {
         bestDist = dist;
         best = tile;
@@ -449,7 +443,7 @@ export function App() {
 
     const roundPts = frozenFrame.totalPoints;
     const completed = game.completedRounds + 1;
-    game.addRoundScore(roundPts);
+    game.setRoundScore(game.completedRounds, roundPts);
     feedbackSave(FEEDBACK_OPTS);
 
     setScoreBump(true);
@@ -617,7 +611,7 @@ export function App() {
               </div>
             )}
             <p className="idle-stage__privacy">
-              {t.privacy} · v6
+              {t.privacy} · v7
             </p>
           </div>
         )}
@@ -797,6 +791,13 @@ export function App() {
             roundScores={game.roundScores}
             totalScore={game.totalScore}
             pendingScore={frozenFrame?.totalPoints}
+            onSaveScore={(index, points) => {
+              game.setRoundScore(index, points);
+              if (index === game.completedRounds) {
+                clearFrozenMemory();
+                camera.stopCamera();
+              }
+            }}
             onClose={() => setIsSummaryOpen(false)}
             onResetGame={handleResetGame}
           />

@@ -2565,15 +2565,31 @@ svg {
   padding: 0;
 }
 
-.round-history li {
+.round-score-button {
   display: grid;
-  grid-template-columns: auto 42px 1fr auto;
+  width: 100%;
+  color: inherit;
+  text-align: left;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 10px;
   padding: 10px 8px;
   border-bottom: 1px solid var(--border-subtle);
   font-size: var(--text-sm);
 }
+
+.round-score-button svg { color: var(--accent-gold); }
+.round-score-button strong { max-width: 26vw; overflow-wrap: anywhere; }
+.round-score-button > span { overflow-wrap: anywhere; }
+.history-total-value { overflow-wrap: anywhere; text-align: right; }
+.round-editor {
+  display: grid;
+  gap: var(--space-3);
+}
+.round-editor .text-input { font-size: 18px; min-height: 48px; }
+.round-editor small { color: var(--accent-amber); }
+.round-editor__actions { display: flex; gap: var(--space-2); }
+.round-editor__actions .btn { flex: 1; padding-inline: 8px; white-space: normal; }
 
 .round-history [aria-current] {
   border-radius: var(--radius-md);
@@ -2591,7 +2607,7 @@ svg {
 }
 
 @media (max-width: 360px) {
-  .round-history li { gap: 5px; font-size: 12px; }
+  .round-score-button { gap: 5px; font-size: 12px; }
 }
 
 /* Keep toasts comfortably above the 3-button dock + frozen summary pill */

@@ -1,3 +1,4 @@
+import { measureEllipses, rectifyTile } from './perspective';
 import {
   ScoredTileCandidate,
   computeObbOverlap,
@@ -65,7 +66,7 @@ interface RawBarRecord {
   barStart: Point;
   barEnd: Point;
   baseQuality: number;
-  barLen: number;
+  scale: number;
 }
 
 /**
@@ -102,6 +103,7 @@ export function detectScoredDividerBarCandidates(
   }
 
   const rad = Math.max(12, Math.round(minSide * 0.034));
+  const ink = new Uint8Array(n);
   const darkMask = new Uint8Array(n);
 
   // Relative dark mask: resilient across dim and bright exposures
@@ -119,6 +121,11 @@ export function detectScoredDividerBarCandidates(
         (integral[r1 + x1] - integral[r0 + x1] - integral[r1 + x0] + integral[r0 + x0]) /
         area;
       const l = lum[rowOff + x];
+      const rgb = (rowOff + x) * 4;
+      // A single dark channel also captures bright colored pips.
+      if (Math.min(data[rgb], data[rgb + 1], data[rgb + 2]) < localMean * 0.79) {
+        ink[rowOff + x] = 1;
+      }
       if (l < 115 && l < localMean * 0.64 && l < localMean - 26) {
         darkMask[rowOff + x] = 1;
       }
@@ -131,6 +138,7 @@ export function detectScoredDividerBarCandidates(
   const minArea = Math.max(32, Math.round(minSide * minSide * 0.00006));
   const maxArea = Math.round(n * 0.025);
   const minBarLen = Math.max(18, minSide * 0.029);
+  const minProjectedLength = Math.max(14, minSide * 0.02);
   const maxBarLen = minSide * 0.44;
 
   const rawRecords: RawBarRecord[] = [];
@@ -236,7 +244,7 @@ export function detectScoredDividerBarCandidates(
 
       // Straight crisp rectangular bar check (rejects curved shadows, dots, noise)
       if (aspect < 3.8 || aspect > 30 || fill < 0.58) continue;
-      if (barLen < minBarLen || barLen > maxBarLen) continue;
+      if (barLen < minProjectedLength || barLen > maxBarLen) continue;
 
       // Local mean brightness around bar center for relative ivory flank verification
       const ix = Math.max(0, Math.min(w - 1, Math.round(mx)));
@@ -381,23 +389,37 @@ export function detectScoredDividerBarCandidates(
         barStart,
         barEnd,
         baseQuality,
-        barLen,
+        scale: barLen,
       });
     }
   }
 
   if (rawRecords.length === 0) return [];
 
+  const samples = measureEllipses(ink, w, queue);
+  const supported: RawBarRecord[] = [];
+  for (const record of rawRecords) {
+    const tile = rectifyTile(record.candidate, samples);
+    // Accept a shorter divider only with independent evidence that the
+    // short axis was compressed and other full dividers support the scene.
+    if (record.scale < minBarLen && (rawRecords.length < 3 || tile.width < 2.3 * tile.height)) continue;
+    record.candidate = tile;
+    supported.push(record);
+    // Projected area varies with distance but is independent of rotation
+    // on the table. Divider length alone foreshortens at steep angles.
+    record.scale = Math.sqrt(record.candidate.areaRatio * n);
+  }
+
   // Filter extreme scale outliers and reward bars matching the dominant table tile scale
-  let filtered = rawRecords;
-  if (rawRecords.length >= 3) {
-    const sortedLen = rawRecords.map((r) => r.barLen).sort((a, b) => a - b);
-    const medLen = sortedLen[sortedLen.length >> 1];
-    filtered = rawRecords.filter(
-      (r) => r.barLen >= medLen * 0.55 && r.barLen <= medLen * 1.72
+  let filtered = supported;
+  if (supported.length >= 3) {
+    const scales = supported.map((r) => r.scale).sort((a, b) => a - b);
+    const medianScale = scales[scales.length >> 1];
+    filtered = supported.filter(
+      (r) => r.scale >= medianScale * 0.55 && r.scale <= medianScale * 1.72
     );
     return filtered.map((r) => {
-      const scaleDiff = Math.abs(Math.log(r.barLen / medLen));
+      const scaleDiff = Math.abs(Math.log(r.scale / medianScale));
       const scaleBonus = clamp(1 - scaleDiff / 0.55, 0, 1) * 0.18;
       return {
         candidate: r.candidate,

@@ -7,7 +7,7 @@ function summary(roundScores: number[], pendingScore?: number) {
   return renderToStaticMarkup(createElement(GameSummaryModal, {
     roundScores, pendingScore,
     totalScore: roundScores.reduce((sum, points) => sum + points, 0),
-    onClose() {}, onResetGame() {},
+    onClose() {}, onResetGame() {}, onSaveScore() {},
   }));
 }
 

@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { RotateCcw, X } from 'lucide-react';
-import { MAX_ROUNDS } from '../hooks/useStorage';
+import { Pencil, RotateCcw, X } from 'lucide-react';
+import { MAX_ROUNDS, parseRoundScore } from '../hooks/useStorage';
 import { t } from '../i18n';
 import { MiniDomino } from './MiniDomino';
 
@@ -8,14 +8,18 @@ interface GameSummaryModalProps {
   roundScores: number[];
   totalScore: number;
   pendingScore?: number;
+  onSaveScore: (index: number, points: number) => void;
   onClose: () => void;
   onResetGame: () => void;
 }
 
 export function GameSummaryModal({
-  roundScores, totalScore, pendingScore, onClose, onResetGame,
+  roundScores, totalScore, pendingScore, onSaveScore, onClose, onResetGame,
 }: GameSummaryModalProps) {
   const [confirmReset, setConfirmReset] = useState(false);
+  const [editing, setEditing] = useState<number | null>(null);
+  const [draft, setDraft] = useState('');
+  const points = parseRoundScore(draft);
   const finished = roundScores.length === MAX_ROUNDS;
   const scores = finished ? roundScores : [...roundScores, pendingScore];
 
@@ -48,39 +52,94 @@ export function GameSummaryModal({
             <span className="history-total-value tabular-nums">{totalScore} pts</span>
           </div>
 
-          <ol className="round-history" aria-label={t.history}>
-            {scores.map((score, index) => {
-              const value = MAX_ROUNDS - index - 1;
-              const current = index === roundScores.length;
-              return (
-                <li key={index} aria-current={current ? 'step' : undefined}>
-                  <MiniDomino size="sm" horizontal sideA={value} sideB={value} />
-                  <span className="round-pair">{value}|{value}</span>
-                  <span>
-                    {current ? t.current : `${t.round} ${index + 1}`}
-                    {current && <small>{t.pending}</small>}
-                  </span>
-                  <strong>{score === undefined ? '—' : `${score} pts`}</strong>
-                </li>
-              );
-            }).reverse()}
-          </ol>
+          {editing !== null ? (
+            <form
+              className="round-editor"
+              onSubmit={event => {
+                event.preventDefault();
+                if (points === null) return;
+                onSaveScore(editing, points);
+                setEditing(null);
+              }}
+            >
+              <label htmlFor="round-score">
+                {t.round} {editing + 1} · {MAX_ROUNDS - editing - 1}|{MAX_ROUNDS - editing - 1}
+              </label>
+              <input
+                id="round-score"
+                className="text-input"
+                type="text"
+                inputMode="numeric"
+                enterKeyHint="done"
+                autoComplete="off"
+                autoFocus
+                onFocus={event => event.target.select()}
+                placeholder={t.enterScore}
+                value={draft}
+                onChange={event => setDraft(event.target.value)}
+                aria-invalid={draft !== '' && points === null}
+              />
+              {draft !== '' && points === null && <small role="alert">{t.invalidScore}</small>}
+              <div className="round-editor__actions">
+                <button type="button" className="btn btn--secondary" onClick={() => setEditing(null)}>
+                  {t.cancelScore}
+                </button>
+                <button type="submit" className="btn btn--primary" disabled={points === null}>
+                  {editing === roundScores.length ? t.saveRound : t.saveScore}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <>
+              <p className="sheet-subtitle">{t.scoreHint}</p>
+              <ol className="round-history" aria-label={t.history}>
+                {scores.map((score, index) => {
+                  const value = MAX_ROUNDS - index - 1;
+                  const current = index === roundScores.length;
+                  return (
+                    <li key={index} aria-current={current ? 'step' : undefined}>
+                      <button
+                        type="button"
+                        className="round-score-button"
+                        onClick={() => {
+                          setConfirmReset(false);
+                          setDraft(score === undefined ? '' : String(score));
+                          setEditing(index);
+                        }}
+                      >
+                        <MiniDomino size="sm" horizontal sideA={value} sideB={value} />
+                        <span className="round-pair">{value}|{value}</span>
+                        <span>
+                          {current ? t.current : `${t.round} ${index + 1}`}
+                          {current && <small>{score === undefined ? t.enterScore : t.pending}</small>}
+                        </span>
+                        <strong>{score === undefined ? '—' : `${score} pts`}</strong>
+                        <Pencil size={16} aria-label={current ? t.enterScore : t.changeScore} />
+                      </button>
+                    </li>
+                  );
+                }).reverse()}
+              </ol>
+            </>
+          )}
         </div>
 
-        <div className="sheet-footer">
-          <button
-            id="btn-new-game"
-            type="button"
-            className={`btn ${finished || confirmReset ? 'btn--primary' : 'btn--secondary'} btn--block btn--lg`}
-            onClick={() => {
-              if (!finished && !confirmReset) setConfirmReset(true);
-              else onResetGame();
-            }}
-          >
-            <RotateCcw size={18} aria-hidden="true" />
-            <span>{confirmReset ? t.confirmReset : t.newGame}</span>
-          </button>
-        </div>
+        {editing === null && (
+          <div className="sheet-footer">
+            <button
+              id="btn-new-game"
+              type="button"
+              className={`btn ${finished || confirmReset ? 'btn--primary' : 'btn--secondary'} btn--block btn--lg`}
+              onClick={() => {
+                if (!finished && !confirmReset) setConfirmReset(true);
+                else onResetGame();
+              }}
+            >
+              <RotateCcw size={18} aria-hidden="true" />
+              <span>{confirmReset ? t.confirmReset : t.newGame}</span>
+            </button>
+          </div>
+        )}
       </div>
     </>
   );

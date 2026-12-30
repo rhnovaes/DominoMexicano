@@ -54,13 +54,30 @@ export function saveGameState(state: GameState): void {
   }
 }
 
+const MAX_SCORE = Math.floor(Number.MAX_SAFE_INTEGER / MAX_ROUNDS);
+
+export function parseRoundScore(value: string): number | null {
+  if (!/^\d+$/.test(value)) return null;
+  const points = Number(value);
+  return points <= MAX_SCORE ? points : null;
+}
+
+/** A score can replace a completed round or append the next round, never skip one. */
+export function withRoundScore(state: GameState, index: number, points: number): GameState {
+  if (!Number.isInteger(index) || index < 0 || index > state.roundScores.length || index >= MAX_ROUNDS ||
+      !Number.isSafeInteger(points) || points < 0 || points > MAX_SCORE) return state;
+  const roundScores = [...state.roundScores];
+  roundScores[index] = points;
+  return { roundScores };
+}
+
 export interface UseGameStorageReturn {
   roundScores: number[];
   currentRound: number;
   completedRounds: number;
   totalScore: number;
   isGameOver: boolean;
-  addRoundScore: (points: number) => void;
+  setRoundScore: (index: number, points: number) => void;
   resetGame: () => void;
 }
 
@@ -76,11 +93,8 @@ export function useGameStorage(): UseGameStorageReturn {
   const currentRound = isGameOver ? MAX_ROUNDS : completedRounds + 1;
   const totalScore = state.roundScores.reduce((acc, s) => acc + s, 0);
 
-  const addRoundScore = useCallback((points: number) => {
-    if (!Number.isSafeInteger(points) || points < 0) return;
-    setState(prev => prev.roundScores.length >= MAX_ROUNDS
-      ? prev
-      : { roundScores: [...prev.roundScores, points] });
+  const setRoundScore = useCallback((index: number, points: number) => {
+    setState(prev => withRoundScore(prev, index, points));
   }, []);
 
   const resetGame = useCallback(() => setState({ roundScores: [] }), []);
@@ -91,7 +105,7 @@ export function useGameStorage(): UseGameStorageReturn {
     completedRounds,
     totalScore,
     isGameOver,
-    addRoundScore,
+    setRoundScore,
     resetGame,
   };
 }

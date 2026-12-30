@@ -4,6 +4,8 @@ import {
   MAX_ROUNDS,
   loadGameState,
   normalizeGameState,
+  parseRoundScore,
+  withRoundScore,
   saveGameState,
 } from './useStorage';
 
@@ -78,4 +80,35 @@ it('rejects oversized or unsafe score data from the browser', () => {
   window.localStorage.setItem(GAME_STORAGE_KEY, ' '.repeat(4096) + '{"roundScores":[42]}');
   expect(loadGameState().roundScores).toEqual([]);
   expect(normalizeGameState({ roundScores: [Number.MAX_VALUE, 0, 12] }).roundScores).toEqual([0, 12]);
+});
+
+describe('manual round scores', () => {
+  it('appends zero, replaces a previous round and preserves the rest on reload', () => {
+    const initial = { roundScores: [42, 12] };
+    const next = withRoundScore(initial, 2, 0);
+    const updated = withRoundScore(next, 0, 31);
+    expect(initial.roundScores).toEqual([42, 12]);
+    saveGameState(updated);
+    expect(loadGameState().roundScores).toEqual([31, 12, 0]);
+  });
+
+  it('allows corrections after the last round without adding a fourteenth', () => {
+    const end = { roundScores: Array(MAX_ROUNDS).fill(1) };
+    const updated = withRoundScore(end, 12, 6);
+    expect(updated.roundScores[12]).toBe(6);
+    expect(withRoundScore(updated, 13, 5)).toBe(updated);
+  });
+
+  it('rejects gaps, invalid points and incomplete input', () => {
+    const state = { roundScores: [1] };
+    for (const index of [-1, 0.5, 2]) expect(withRoundScore(state, index, 5)).toBe(state);
+    for (const value of [-1, NaN, 2.3, Infinity, Number.MAX_SAFE_INTEGER]) {
+      expect(withRoundScore(state, 1, value)).toBe(state);
+    }
+    for (const text of ['', ' ', '1.5', '-2', '2e3', '9007199254740991']) {
+      expect(parseRoundScore(text)).toBeNull();
+    }
+    expect(parseRoundScore('0')).toBe(0);
+    expect(parseRoundScore('047')).toBe(47);
+  });
 });
