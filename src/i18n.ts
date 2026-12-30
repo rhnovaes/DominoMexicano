@@ -43,6 +43,10 @@ export const t = {
   counting: localize("Counting…", "Contando…"),
   rescan: localize("Scan again", "Nova leitura"),
   count: localize("Count", "Contar"),
+  zeroPoints: localize("0 points", "0 pontos"),
+  zeroSaved: (n: number) => pt
+    ? `Rodada ${n} salva com 0 pontos`
+    : `Round ${n} saved with 0 points`,
   saveRound: localize("Add round", "Somar rodada"),
   roundTiles: localize("Round tiles", "Peças da rodada"),
   tapEdit: localize("Tap a tile to edit or remove it.", "Toque em uma peça para editar ou remover."),

@@ -2369,6 +2369,17 @@ svg {
   color: var(--text-secondary);
 }
 
+.idle-stage__zero {
+  min-height: 48px;
+  min-width: 172px;
+  background: var(--accent-sage-soft);
+  color: #b7e7cd;
+  border: 1px solid var(--border-sage);
+  border-radius: var(--radius-pill);
+  font-size: 1rem;
+  touch-action: manipulation;
+}
+
 .idle-stage__rule {
   display: inline-flex;
   align-items: center;
@@ -2582,6 +2593,25 @@ svg {
 .round-score-button strong { max-width: 26vw; overflow-wrap: anywhere; }
 .round-score-button > span { overflow-wrap: anywhere; }
 .history-total-value { overflow-wrap: anywhere; text-align: right; }
+/* Keep the score near the top even on browsers without VisualViewport. */
+.score-editor-panel {
+  --visible-height: 100vh;
+  --editor-gap: max(8px, var(--safe-top));
+  position: fixed;
+  z-index: var(--z-sheet);
+  top: calc(var(--visible-top, 0px) + var(--editor-gap));
+  left: max(12px, var(--safe-left));
+  right: max(12px, var(--safe-right));
+  max-height: calc(var(--visible-height) - var(--editor-gap) - 8px);
+  max-width: 420px;
+  margin-inline: auto;
+  padding: 16px;
+  overflow-y: auto;
+  border-radius: var(--radius-xl);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
+  box-shadow: var(--shadow-lg);
+}
 .round-editor {
   display: grid;
   gap: var(--space-3);
@@ -2671,7 +2701,22 @@ svg {
   .tile-editor__preview { gap: var(--space-2); }
 }
 
+@media (max-height: 680px) {
+  .idle-stage { padding: 88px 16px 110px; gap: 8px; }
+  .idle-stage__icon { width: 52px; height: 52px; }
+  .idle-stage__title { font-size: 1.35rem; }
+}
+
 @media (orientation: landscape) and (max-height: 520px) {
+  .idle-stage { padding: 8px 112px 8px 144px; gap: 6px; }
+  .idle-stage__icon { display: none; }
+  .score-editor-panel { padding: 8px 12px; }
+  .round-editor {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 6px 12px;
+  }
+  .round-editor small, .round-editor__actions { grid-column: 1 / -1; }
   .camera-frame { inset: 0 104px 0 144px; }
   .simple-dock { left: auto; top: 0; width: 106px; }
   .simple-dock__grid { grid-template-columns: 1fr; }

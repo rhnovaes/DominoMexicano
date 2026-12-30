@@ -1,5 +1,5 @@
 // Build-time substitutions are made by scripts/prepare-offline.mjs.
-const CACHE_NAME = 'domino-mexicano-v7-__BUILD__';
+const CACHE_NAME = 'domino-mexicano-v7.1-__BUILD__';
 const scope = self.registration.scope;
 const files = [/* ASSETS */].map(path => new URL(path, scope).href);
 const index = new URL('index.html', scope).href;

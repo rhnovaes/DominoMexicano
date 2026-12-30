@@ -10,6 +10,7 @@ import {
   Scan,
   Sparkles,
   Star,
+  Trophy,
 } from 'lucide-react';
 import { MiniDomino } from './components/MiniDomino';
 import { GameSummaryModal } from './components/GameSummaryModal';
@@ -436,18 +437,16 @@ export function App() {
     );
   }, [camera, clearFrozenMemory, isFrozen, showToast]);
 
-  // Save the round and release the camera and image
-  const handleAddRound = useCallback(() => {
+  // Both shortcuts commit the current round, including the final double.
+  const saveRound = (roundPts: number) => {
+    if (game.isGameOver) return;
     unlockAudio();
-    if (!frozenFrame || !isFrozen) return;
-
-    const roundPts = frozenFrame.totalPoints;
     const completed = game.completedRounds + 1;
     game.setRoundScore(game.completedRounds, roundPts);
     feedbackSave(FEEDBACK_OPTS);
 
     setScoreBump(true);
-    window.setTimeout(() => setScoreBump(false), 380);
+    window.setTimeout(() => setScoreBump(false), 650);
 
     // Always close camera automatically & discard volatile frozen frame from memory
     clearFrozenMemory();
@@ -458,12 +457,12 @@ export function App() {
       setIsSummaryOpen(true);
     } else {
       showToast(
-        t.roundSaved(completed, roundPts),
+        roundPts === 0 ? t.zeroSaved(completed) : t.roundSaved(completed, roundPts),
         'success',
         2600
       );
     }
-  }, [camera, clearFrozenMemory, frozenFrame, game, isFrozen, showToast]);
+  };
 
   // Toggle the flashlight
   const handleToggleTorch = useCallback(async () => {
@@ -601,6 +600,18 @@ export function App() {
                 ? `${t.gameOver} · ${game.totalScore} pts`
                 : t.roundNumber(game.currentRound, MAX_ROUNDS)}
             </p>
+            {!game.isGameOver && (
+              <button
+                id="btn-zero-round"
+                type="button"
+                className="btn idle-stage__zero"
+                disabled={scoreBump}
+                onClick={() => saveRound(0)}
+              >
+                <Trophy size={18} aria-hidden="true" />
+                {t.zeroPoints}
+              </button>
+            )}
             <div className="idle-stage__rule">
               <Star size={14} fill="currentColor" aria-hidden="true" />
               <span>{t.blank} (0&nbsp;|&nbsp;0) = 60 pts</span>
@@ -611,7 +622,7 @@ export function App() {
               </div>
             )}
             <p className="idle-stage__privacy">
-              {t.privacy} · v7
+              {t.privacy} · v7.1
             </p>
           </div>
         )}
@@ -710,7 +721,7 @@ export function App() {
         )}
 
         {/* Toast feedback */}
-        {!isTileSheetOpen && <ToastContainer toasts={toasts} onDismiss={dismissToast} />}
+        {!isTileSheetOpen && !isSummaryOpen && <ToastContainer toasts={toasts} onDismiss={dismissToast} />}
 
         {/* BOTTOM DOCK — EXACTLY 3 LARGE, SIMPLE, THUMB-FRIENDLY BUTTONS */}
         <nav className="simple-dock" aria-label={t.controls}>
@@ -761,7 +772,7 @@ export function App() {
               id="btn-sum-round"
               type="button"
               className={`big-action ${canAddRound ? 'big-action--gold' : 'big-action--secondary'}`}
-              onClick={handleAddRound}
+              onClick={() => { if (canAddRound) saveRound(frozenFrame.totalPoints); }}
               disabled={!canAddRound}
             >
               <Plus size={24} aria-hidden="true" />

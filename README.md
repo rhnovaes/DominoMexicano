@@ -1,4 +1,4 @@
-# Mexican Train · v7
+# Mexican Train · v7.1
 
 [Open the mobile scorekeeper](https://rhnovaes.github.io/MexicanTrain/)
 
@@ -6,11 +6,13 @@ A double-twelve domino counter for phones. It reads tiles from a single camera f
 
 ## Play
 
+If you won the round, tap **0 points** on the home screen. It saves zero immediately and advances the game without starting the camera. After the last round it opens the final scoreboard.
+
 1. Tap **Start camera** and allow camera access. For best results, hold the phone close to parallel to the table and let the camera focus. Keep all tiles in view and avoid strong reflections.
 2. Tap **Count**. Check the outlines and the number of tiles. Double blank scores 60 points.
 3. Tap a marked tile to correct or remove it. To include a missed tile, open **Review**, select both sides and tap **Add tile**.
 4. Tap **Add round** to record the score and close the camera. The starting double runs from 12|12 down to 0|0.
-5. Tap the scoreboard at the top left. Tap **Current** to enter a score without the camera or replace a pending reading. **Add round** saves it and advances to the next double. Enter zero for a player who went out.
+5. Tap the scoreboard at the top left. Tap **Current** to enter a score without the camera or replace a pending reading. **Add round** saves it and advances to the next double. The editor follows the visible screen as the mobile keyboard opens.
 6. To correct any recorded round, tap its row and choose **Save changes**. The total updates immediately. This works after round 13 as well. **Cancel** discards the edit. **New game** clears the scores.
 
 For a home screen shortcut, use **Add to Home Screen** in Safari on iPhone or **Install app** in Chrome on Android. Allow the first online load to finish so the app and its recognition worker can be cached for offline use. To update an existing installation, open the app online, wait for the new files to download, then close and reopen it. Check the version on the camera-off screen. Clearing site data also removes saved scores.

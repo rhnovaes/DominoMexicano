@@ -1,7 +1,8 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { GameSummaryModal } from './GameSummaryModal';
+import { App } from '../App';
 
 function summary(roundScores: number[], pendingScore?: number) {
   return renderToStaticMarkup(createElement(GameSummaryModal, {
@@ -30,5 +31,21 @@ describe('double-twelve scoreboard', () => {
     }
     expect(markup).not.toContain('aria-current');
     expect(markup).toContain('130 pts');
+  });
+});
+
+describe('zero-point shortcut', () => {
+  it('is available with the camera off, including on the last round', () => {
+    const roundScores = Array(12).fill(8);
+    vi.stubGlobal('window', {
+      localStorage: { getItem: () => JSON.stringify({ roundScores }) },
+    });
+    try {
+      expect(renderToStaticMarkup(createElement(App))).toContain('id="btn-zero-round"');
+      roundScores.push(0);
+      expect(renderToStaticMarkup(createElement(App))).not.toContain('id="btn-zero-round"');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -1,7 +1,7 @@
 {
   "name": "domino-mexicano",
   "private": true,
-  "version": "7.0.0",
+  "version": "7.1.0",
   "description": "Mobile camera scorekeeper for double-twelve Mexican Train dominoes",
   "type": "module",
   "scripts": {
