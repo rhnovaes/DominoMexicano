@@ -1,4 +1,8 @@
-import { boxesOverlap, detectTilesByDividerBar } from './barDetect';
+import { detectScoredDividerBarCandidates } from './barDetect';
+import {
+  ScoredTileCandidate,
+  resolveOverlappingCandidates,
+} from './geometry';
 import { analyzeTilePips } from './pips';
 import { scoreTile, summarizeTiles } from './scoring';
 import { analyzeLighting, segmentTiles } from './segment';
@@ -71,15 +75,21 @@ function findAllTileCandidates(
   lightingWarning: DetectionFrame['lightingWarning'];
 } {
   const lighting = analyzeLighting(procBuf);
-  const barCandidates = detectTilesByDividerBar(procBuf);
-  const candidates: TileCandidate[] = [...barCandidates];
+  const scored: ScoredTileCandidate[] = detectScoredDividerBarCandidates(procBuf);
 
-  // Fallback for tiles without a solid dark divider bar (e.g. thin carved groove + brass pin)
+  // Fallback for tiles without a solid dark divider bar (e.g. thin carved groove + brass pin).
+  // Assign a lower baseline quality so a real printed bar always beats a fallback contour.
   const bodySeg = segmentTiles(procBuf, config);
   for (const cand of bodySeg.candidates) {
-    if (candidates.some((existing) => boxesOverlap(existing, cand))) continue;
-    candidates.push(cand);
+    scored.push({
+      candidate: cand,
+      quality: 0.45 + Math.min(0.25, cand.fillRatio * 0.25),
+      source: 'body',
+    });
   }
+
+  // Exact Sutherland-Hodgman OBB deduplication + phantom bridge/seam rejection
+  const candidates = resolveOverlappingCandidates(scored);
 
   return {
     candidates,

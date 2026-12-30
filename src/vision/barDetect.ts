@@ -1,7 +1,15 @@
+import {
+  ScoredTileCandidate,
+  computeObbOverlap,
+} from './geometry';
 import { PixelBuffer, Point, TileCandidate } from './types';
 
 function luminance(r: number, g: number, b: number): number {
   return 0.299 * r + 0.587 * g + 0.114 * b;
+}
+
+function clamp(v: number, min: number, max: number): number {
+  return v < min ? min : v > max ? max : v;
 }
 
 function sampleRGBBilinear(
@@ -44,29 +52,31 @@ function normalizeBarAngle(angle: number): number {
 }
 
 /**
- * Checks whether two oriented rectangles overlap substantially so we never
- * double-count a tile detected by both the divider-bar detector and the
- * bright tile-body fallback detector.
+ * Checks whether two oriented rectangles overlap substantially using exact
+ * Sutherland-Hodgman polygon intersection (not just centroid distance).
  */
 export function boxesOverlap(a: TileCandidate, b: TileCandidate): boolean {
-  const dx = a.center.x - b.center.x;
-  const dy = a.center.y - b.center.y;
-  const dist = Math.hypot(dx, dy);
-  const minDim = Math.min(a.height, b.height);
-  return dist < minDim * 0.65;
+  const m = computeObbOverlap(a, b);
+  return m.minCoverage >= 0.16 || m.iou >= 0.12;
+}
+
+interface RawBarRecord {
+  candidate: TileCandidate;
+  barStart: Point;
+  barEnd: Point;
+  baseQuality: number;
+  barLen: number;
 }
 
 /**
  * Primary table-agnostic Mexican Train domino detector anchored on each tile's
- * high-contrast straight dark center divider bar.
- *
- * Works equally well on:
- * - Light/glass/marble/cream tables where tile bodies blend into the table
- * - Dark wood/felt/cloth tables
- * - Tightly packed or touching dominoes at arbitrary rotations
- * - Varying indoor lighting, warm/cool white balance, and shadows
+ * high-contrast straight dark center divider bar, returning scored candidates with
+ * exact bar endpoints so conflict-aware overlap suppression can remove any phantom
+ * shadow-gap/seam tiles between touching dominoes as well as duplicate detections.
  */
-export function detectTilesByDividerBar(buf: PixelBuffer): TileCandidate[] {
+export function detectScoredDividerBarCandidates(
+  buf: PixelBuffer
+): ScoredTileCandidate[] {
   const { width: w, height: h, data } = buf;
   const n = w * h;
   const minSide = Math.min(w, h);
@@ -123,7 +133,7 @@ export function detectTilesByDividerBar(buf: PixelBuffer): TileCandidate[] {
   const minBarLen = minSide * 0.045;
   const maxBarLen = minSide * 0.44;
 
-  const candidates: TileCandidate[] = [];
+  const rawRecords: RawBarRecord[] = [];
 
   for (let sy = 0; sy < h; sy++) {
     for (let sx = 0; sx < w; sx++) {
@@ -140,6 +150,7 @@ export function detectTilesByDividerBar(buf: PixelBuffer): TileCandidate[] {
       let sumXX = 0;
       let sumYY = 0;
       let sumXY = 0;
+      let sumBarLum = 0;
 
       while (head < tail) {
         const cur = queue[head++];
@@ -150,6 +161,7 @@ export function detectTilesByDividerBar(buf: PixelBuffer): TileCandidate[] {
         sumXX += cx * cx;
         sumYY += cy * cy;
         sumXY += cx * cy;
+        sumBarLum += lum[cur];
 
         if (cx + 1 < w) {
           const ni = cur + 1;
@@ -186,6 +198,7 @@ export function detectTilesByDividerBar(buf: PixelBuffer): TileCandidate[] {
 
       const mx = sumX / area;
       const my = sumY / area;
+      const barMeanLum = sumBarLum / area;
       const cxx = sumXX / area - mx * mx;
       const cyy = sumYY / area - my * my;
       const cxy = sumXY / area - mx * my;
@@ -243,6 +256,10 @@ export function detectTilesByDividerBar(buf: PixelBuffer): TileCandidate[] {
       let flankOk = 0;
       let flankTotal = 0;
       let flankLumSum = 0;
+      let flankLumNeg = 0;
+      let flankLumPos = 0;
+      let flankNegCnt = 0;
+      let flankPosCnt = 0;
       const sampleDist = barWid * 0.5 + Math.max(4, barLen * 0.065);
       for (const t of [-0.35, -0.15, 0, 0.15, 0.35]) {
         for (const s of [-1, 1]) {
@@ -256,6 +273,13 @@ export function detectTilesByDividerBar(buf: PixelBuffer): TileCandidate[] {
           const sat = fmax > 0 ? (fmax - fmin) / fmax : 0;
           flankTotal++;
           flankLumSum += fl;
+          if (s < 0) {
+            flankLumNeg += fl;
+            flankNegCnt++;
+          } else {
+            flankLumPos += fl;
+            flankPosCnt++;
+          }
           if (sat < 0.34 && fl > localMean * 0.82 && fl > 65) {
             flankOk++;
           }
@@ -266,33 +290,49 @@ export function detectTilesByDividerBar(buf: PixelBuffer): TileCandidate[] {
 
       const avgFlankLum = flankLumSum / flankTotal;
       // Reject weak grooves/shadows where bar isn't distinctly darker than adjacent ivory face
-      const barLumAvg = lum[iy * w + ix];
-      if (avgFlankLum - barLumAvg < 42) continue;
+      const contrast = avgFlankLum - barMeanLum;
+      if (contrast < 42) continue;
 
-      // Also verify that the tile extends outward along +/-v as a bright surface
-      // (rejects dark seams between two touching tiles pointing the wrong way!)
-      let bodyOk = 0;
-      let bodyTotal = 0;
+      // Also measure clean ivory margins just beyond both bar ends (real printed bars
+      // stop cleanly inside the tile; gap shadows between touching tiles often leak dark).
+      let endClean = 0;
+      let endTotal = 0;
       for (const s of [-1, 1]) {
-        for (const k of [0.35, 0.65]) {
-          const d = k * (barLen / 0.81);
-          const fx = mx + s * d * vx;
-          const fy = my + s * d * vy;
-          if (fx < 1 || fx >= w - 1 || fy < 1 || fy >= h - 1) continue;
-          const [br, bg, bb] = sampleRGBBilinear(data, w, h, fx, fy);
-          const bl = luminance(br, bg, bb);
-          const bmax = Math.max(br, bg, bb);
-          const bmin = Math.min(br, bg, bb);
-          const bsat = bmax > 0 ? (bmax - bmin) / bmax : 0;
-          // At tile face points, either bright neutral OR on a pip (lower lum/higher sat) —
-          // so only reject if it's way outside the image or clearly table-edge garbage.
-          bodyTotal++;
-          if (bl > avgFlankLum * 0.72 || bsat > 0.25 || bl < avgFlankLum * 0.55) {
-            bodyOk++;
-          }
+        const ex = mx + s * (barLen * 0.5 + Math.max(3, barLen * 0.055)) * ux;
+        const ey = my + s * (barLen * 0.5 + Math.max(3, barLen * 0.055)) * uy;
+        if (ex < 1 || ex >= w - 1 || ey < 1 || ey >= h - 1) continue;
+        const [er, eg, eb] = sampleRGBBilinear(data, w, h, ex, ey);
+        const el = luminance(er, eg, eb);
+        const emax = Math.max(er, eg, eb);
+        const emin = Math.min(er, eg, eb);
+        const esat = emax > 0 ? (emax - emin) / emax : 0;
+        endTotal++;
+        if (esat < 0.32 && el > avgFlankLum * 0.72) {
+          endClean++;
         }
       }
-      if (bodyTotal < 2 || bodyOk < bodyTotal * 0.5) continue;
+      const endCleanRatio = endTotal > 0 ? endClean / endTotal : 0.5;
+
+      // Flank symmetry between both sides of the bar
+      const negMean = flankNegCnt > 0 ? flankLumNeg / flankNegCnt : avgFlankLum;
+      const posMean = flankPosCnt > 0 ? flankLumPos / flankPosCnt : avgFlankLum;
+      const flankSym = 1 - clamp(Math.abs(negMean - posMean) / Math.max(30, avgFlankLum), 0, 1);
+
+      // Physical bar quality score (0.35..1.45 range)
+      const contrastScore = clamp(contrast / 160, 0, 1);
+      const fillScore = clamp((fill - 0.55) / 0.38, 0, 1);
+      const aspectDist = Math.abs(Math.log(aspect / 7.6));
+      const aspectScore = clamp(1 - aspectDist / 1.2, 0, 1);
+      const flankRatio = flankOk / flankTotal;
+
+      const baseQuality =
+        0.35 +
+        contrastScore * 0.32 +
+        fillScore * 0.28 +
+        aspectScore * 0.18 +
+        flankRatio * 0.12 +
+        flankSym * 0.08 +
+        endCleanRatio * 0.12;
 
       // Derive domino outer oriented box directly from divider bar geometry
       // Standard Mexican Train tiles: bar length ~ 0.81 * tileWidth, tileLength ~ 2.02 * tileWidth
@@ -315,24 +355,69 @@ export function detectTilesByDividerBar(buf: PixelBuffer): TileCandidate[] {
         { x: mx - hw * majX + hh * minX, y: my - hw * majY + hh * minY },
       ];
 
-      candidates.push({
-        center: { x: mx, y: my },
-        width: tileW,
-        height: tileH,
-        angle: tileAngle,
-        corners,
-        fillRatio: fill,
-        areaRatio: (tileW * tileH) / n,
+      // Endpoints slightly shrunk (0.82) so touching tiles never trip bar-intrusion
+      const barStart: Point = {
+        x: mx + minU * 0.82 * ux,
+        y: my + minU * 0.82 * uy,
+      };
+      const barEnd: Point = {
+        x: mx + maxU * 0.82 * ux,
+        y: my + maxU * 0.82 * uy,
+      };
+
+      rawRecords.push({
+        candidate: {
+          center: { x: mx, y: my },
+          width: tileW,
+          height: tileH,
+          angle: tileAngle,
+          corners,
+          fillRatio: fill,
+          areaRatio: (tileW * tileH) / n,
+        },
+        barStart,
+        barEnd,
+        baseQuality,
+        barLen,
       });
     }
   }
 
-  // Filter extreme scale outliers when >= 3 bars agree on table tile size
-  if (candidates.length >= 3) {
-    const sortedH = candidates.map((c) => c.height).sort((a, b) => a - b);
-    const medH = sortedH[sortedH.length >> 1];
-    return candidates.filter((c) => c.height >= medH * 0.52 && c.height <= medH * 1.75);
+  if (rawRecords.length === 0) return [];
+
+  // Filter extreme scale outliers and reward bars matching the dominant table tile scale
+  let filtered = rawRecords;
+  if (rawRecords.length >= 3) {
+    const sortedLen = rawRecords.map((r) => r.barLen).sort((a, b) => a - b);
+    const medLen = sortedLen[sortedLen.length >> 1];
+    filtered = rawRecords.filter(
+      (r) => r.barLen >= medLen * 0.55 && r.barLen <= medLen * 1.72
+    );
+    return filtered.map((r) => {
+      const scaleDiff = Math.abs(Math.log(r.barLen / medLen));
+      const scaleBonus = clamp(1 - scaleDiff / 0.55, 0, 1) * 0.18;
+      return {
+        candidate: r.candidate,
+        quality: r.baseQuality + scaleBonus,
+        barStart: r.barStart,
+        barEnd: r.barEnd,
+        source: 'bar' as const,
+      };
+    });
   }
 
-  return candidates;
+  return filtered.map((r) => ({
+    candidate: r.candidate,
+    quality: r.baseQuality,
+    barStart: r.barStart,
+    barEnd: r.barEnd,
+    source: 'bar' as const,
+  }));
+}
+
+/**
+ * Convenience wrapper returning filtered divider-bar TileCandidates.
+ */
+export function detectTilesByDividerBar(buf: PixelBuffer): TileCandidate[] {
+  return detectScoredDividerBarCandidates(buf).map((x) => x.candidate);
 }

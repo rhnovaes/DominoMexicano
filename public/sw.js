@@ -1,4 +1,4 @@
-const CACHE_NAME = 'domino-mexicano-v3';
+const CACHE_NAME = 'domino-mexicano-v4';
 const STATIC_ASSETS = [
   './',
   './index.html',

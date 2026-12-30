@@ -391,3 +391,198 @@ describe('Table-agnostic divider-bar CV detection', () => {
     expect(offFrame.totalPoints).toBe(17);
   });
 });
+
+import {
+  ScoredTileCandidate,
+  TileCandidate,
+  computeObbOverlap,
+  resolveOverlappingCandidates,
+} from '../index';
+
+function makeObb(
+  cx: number,
+  cy: number,
+  width: number,
+  height: number,
+  angleRad: number
+): TileCandidate {
+  const cos = Math.cos(angleRad);
+  const sin = Math.sin(angleRad);
+  const nx = -sin;
+  const ny = cos;
+  const hw = width * 0.5;
+  const hh = height * 0.5;
+  return {
+    center: { x: cx, y: cy },
+    width,
+    height,
+    angle: angleRad,
+    corners: [
+      { x: cx - hw * cos - hh * nx, y: cy - hw * sin - hh * ny },
+      { x: cx + hw * cos - hh * nx, y: cy + hw * sin - hh * ny },
+      { x: cx + hw * cos + hh * nx, y: cy + hw * sin + hh * ny },
+      { x: cx - hw * cos + hh * nx, y: cy - hw * sin + hh * ny },
+    ],
+    fillRatio: 0.85,
+    areaRatio: 0.05,
+  };
+}
+
+describe('Seam / bridge phantom rejection & duplicate tile suppression', () => {
+  it('computes exact oriented-rectangle overlap metrics', () => {
+    const a = makeObb(100, 100, 200, 100, 0);
+    const identical = makeObb(100, 100, 200, 100, 0);
+    const disjoint = makeObb(100, 210, 200, 100, 0);
+    expect(computeObbOverlap(a, identical).iou).toBeCloseTo(1, 4);
+    expect(computeObbOverlap(a, disjoint).intersectionArea).toBeCloseTo(0, 4);
+  });
+
+  it('rejects a phantom perpendicular seam tile straddling 3|9 and 4|0 even if seam bar is pitch black', () => {
+    const buf = makeBuffer(560, 440, [182, 182, 166]); // light table
+    // Top tile: 3 | 9
+    drawSynthTile(buf, {
+      cx: 260,
+      cy: 148,
+      tileW: 200,
+      tileH: 98,
+      angleRad: 0,
+      sideA: 3,
+      sideB: 9,
+      colorA: [28, 105, 42],
+      colorB: [96, 48, 148],
+      glossy: true,
+      blackBar: true,
+    });
+    // Bottom tile: 4 | 0 (touching right below 3|9 with a small gap)
+    drawSynthTile(buf, {
+      cx: 260,
+      cy: 256,
+      tileW: 200,
+      tileH: 98,
+      angleRad: 0,
+      sideA: 4,
+      sideB: 0,
+      colorA: [65, 72, 54],
+      colorB: [0, 0, 0],
+      glossy: true,
+      blackBar: true,
+    });
+
+    // Inject an explicit dark shadow seam right in the gap between 3|9's right half
+    // and 4|0's blank right half — exact reproduction of the user's screenshot bug!
+    for (let y = 197; y <= 206; y++) {
+      for (let x = 272; x <= 346; x++) {
+        const idx = (y * buf.width + x) * 4;
+        buf.data[idx] = 16;
+        buf.data[idx + 1] = 16;
+        buf.data[idx + 2] = 16;
+      }
+    }
+
+    const frame = detectFrame(buf);
+    expect(frame.tileCount).toBe(2);
+    expect(frame.totalPoints).toBe(16); // 3+9 (12) + 4+0 (4) — NO phantom 8|0!
+    const pairs = frame.tiles
+      .map((t) => [Math.min(t.sideA, t.sideB), Math.max(t.sideA, t.sideB)])
+      .sort((a, b) => a[0] - b[0]);
+    expect(pairs).toEqual([
+      [0, 4],
+      [3, 9],
+    ]);
+  });
+
+  it('rejects duplicate detections of the same physical tile (bar + shifted body fallback)', () => {
+    const items: ScoredTileCandidate[] = [
+      {
+        candidate: makeObb(200, 200, 200, 98, 0),
+        quality: 1.25,
+        barStart: { x: 200, y: 160 },
+        barEnd: { x: 200, y: 240 },
+        source: 'bar',
+      },
+      // Shifted duplicate of same tile from fallback segmentation
+      {
+        candidate: makeObb(218, 204, 194, 96, 0.04),
+        quality: 0.65,
+        source: 'body',
+      },
+      // Another real adjacent tile touching edge-to-edge
+      {
+        candidate: makeObb(200, 302, 200, 98, 0),
+        quality: 1.22,
+        barStart: { x: 200, y: 262 },
+        barEnd: { x: 200, y: 342 },
+        source: 'bar',
+      },
+    ];
+
+    const kept = resolveOverlappingCandidates(items);
+    expect(kept.length).toBe(2);
+    expect(kept.some((c) => Math.abs(c.center.y - 200) < 5)).toBe(true);
+    expect(kept.some((c) => Math.abs(c.center.y - 302) < 5)).toBe(true);
+  });
+
+  it('rejects a phantom bridge tile even if its seam bar scores high quality', () => {
+    const topReal = makeObb(200, 150, 200, 98, 0);
+    const botReal = makeObb(200, 254, 200, 98, 0);
+    const phantomSeam = makeObb(258, 202, 165, 82, Math.PI / 2);
+
+    const items: ScoredTileCandidate[] = [
+      {
+        candidate: topReal,
+        quality: 1.1,
+        barStart: { x: 200, y: 112 },
+        barEnd: { x: 200, y: 188 },
+        source: 'bar',
+      },
+      {
+        candidate: botReal,
+        quality: 1.1,
+        barStart: { x: 200, y: 216 },
+        barEnd: { x: 200, y: 292 },
+        source: 'bar',
+      },
+      // Artificially high quality phantom seam straddling both real tiles!
+      {
+        candidate: phantomSeam,
+        quality: 1.35,
+        barStart: { x: 224, y: 202 },
+        barEnd: { x: 292, y: 202 },
+        source: 'bar',
+      },
+    ];
+
+    const kept = resolveOverlappingCandidates(items);
+    expect(kept.length).toBe(2);
+    expect(kept.every((c) => Math.abs(c.angle) < 0.1)).toBe(true);
+  });
+
+  it('prevents double-counting a single tile whose divider bar is slightly split by glare', () => {
+    const buf = makeBuffer(520, 320, [175, 175, 158]);
+    drawSynthTile(buf, {
+      cx: 260,
+      cy: 160,
+      tileW: 220,
+      tileH: 108,
+      angleRad: 0,
+      sideA: 7,
+      sideB: 5,
+      colorA: [18, 18, 22],
+      colorB: [22, 34, 88],
+      glossy: true,
+      blackBar: true,
+    });
+    // Add a thin specular glare stripe cutting partway across the center bar
+    for (let y = 156; y <= 164; y++) {
+      for (let x = 252; x <= 268; x++) {
+        const idx = (y * buf.width + x) * 4;
+        buf.data[idx] = 212;
+        buf.data[idx + 1] = 200;
+        buf.data[idx + 2] = 182;
+      }
+    }
+
+    const frame = detectFrame(buf);
+    expect(frame.tileCount).toBeLessThanOrEqual(1);
+  });
+});

@@ -18,7 +18,18 @@ export type {
 export { validatePipCount, scoreTile, summarizeTiles } from './scoring';
 export type { TileScoreResult, TileSummary } from './scoring';
 
-export { detectTilesByDividerBar, boxesOverlap } from './barDetect';
+export {
+  detectScoredDividerBarCandidates,
+  detectTilesByDividerBar,
+  boxesOverlap,
+} from './barDetect';
+export {
+  convexPolygonIntersectionArea,
+  computeObbOverlap,
+  pointInObb,
+  resolveOverlappingCandidates,
+} from './geometry';
+export type { OverlapMetrics, ScoredTileCandidate } from './geometry';
 export { analyzeLighting, segmentTiles } from './segment';
 export type { SegmentationResult } from './segment';
 
