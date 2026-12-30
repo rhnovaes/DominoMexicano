@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Dominó Mexicano — Component & Layout Styles (Vanilla CSS)
+   Mexican Train — Component & Layout Styles (Vanilla CSS)
    Mobile-first, accessible, warm espresso & brass precision viewfinder UI.
    ========================================================================== */
 
@@ -2248,7 +2248,7 @@ svg {
   align-items: flex-start;
   gap: 2px;
   min-width: 122px;
-  padding: 10px 14px;
+  padding: 7px 12px;
   border-radius: var(--radius-lg);
   background: var(--bg-glass-strong);
   backdrop-filter: var(--blur-md);
@@ -2271,6 +2271,9 @@ svg {
 }
 
 .hud-scoreboard__round {
+  display: flex;
+  align-items: center;
+  gap: 9px;
   font-family: var(--font-sans);
   font-size: 0.7rem;
   font-weight: var(--weight-semibold);
@@ -2556,49 +2559,39 @@ svg {
   color: #f6c2be;
 }
 
-.round-grid {
+.round-history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.round-history li {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(66px, 1fr));
-  gap: 8px;
-}
-
-.round-grid__item {
-  display: flex;
-  flex-direction: column;
+  grid-template-columns: auto 42px 1fr auto;
   align-items: center;
-  gap: 2px;
-  padding: 10px 6px;
-  border-radius: var(--radius-md);
-  background: var(--bg-canvas);
-  border: 1px solid var(--border-subtle);
+  gap: 10px;
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: var(--text-sm);
 }
 
-.round-grid__num {
-  font-size: 0.68rem;
-  font-weight: var(--weight-semibold);
-  color: var(--text-muted);
-  text-transform: uppercase;
-}
-
-.round-grid__pts {
-  font-family: var(--font-mono);
-  font-size: 1rem;
-  font-weight: var(--weight-bold);
-  color: var(--text-primary);
-}
-
-.summary-trophy-note {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 10px 14px;
+.round-history [aria-current] {
   border-radius: var(--radius-md);
   background: var(--accent-gold-soft);
-  border: 1px solid rgba(217, 168, 78, 0.35);
   color: var(--accent-gold);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
+}
+
+.round-history small {
+  display: block;
+  color: var(--text-secondary);
+}
+
+.round-pair, .round-history strong {
+  font-family: var(--font-mono);
+}
+
+@media (max-width: 360px) {
+  .round-history li { gap: 5px; font-size: 12px; }
 }
 
 /* Keep toasts comfortably above the 3-button dock + frozen summary pill */
@@ -2663,7 +2656,7 @@ svg {
 }
 
 @media (orientation: landscape) and (max-height: 520px) {
-  .camera-frame { inset: 0 104px 0 112px; }
+  .camera-frame { inset: 0 104px 0 144px; }
   .simple-dock { left: auto; top: 0; width: 106px; }
   .simple-dock__grid { grid-template-columns: 1fr; }
   .simple-top-bar { right: auto; flex-direction: column; padding: 8px; }

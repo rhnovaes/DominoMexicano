@@ -73,3 +73,9 @@ it('keeps working if browser privacy settings block access to localStorage', () 
   expect(loadGameState()).toEqual({ roundScores: [] });
   expect(() => saveGameState({ roundScores: [232] })).not.toThrow();
 });
+
+it('rejects oversized or unsafe score data from the browser', () => {
+  window.localStorage.setItem(GAME_STORAGE_KEY, ' '.repeat(4096) + '{"roundScores":[42]}');
+  expect(loadGameState().roundScores).toEqual([]);
+  expect(normalizeGameState({ roundScores: [Number.MAX_VALUE, 0, 12] }).roundScores).toEqual([0, 12]);
+});

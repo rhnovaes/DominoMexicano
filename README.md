@@ -1,33 +1,40 @@
-# Dominó Mexicano — Contador pela Câmera
+# Mexican Train · v6
 
-Aplicativo web progressivo (PWA) simples e direto para somar pontos de **Dominó Mexicano (Duplo-12)** usando a câmera do celular.
+[Open the mobile scorekeeper](https://rhnovaes.github.io/DominoMexicano/)
 
-## Como funciona
+A double-twelve domino counter for phones. It reads tiles from a single camera frame, keeps a running score and shows the starting double for each of 13 rounds. English and Portuguese are selected from the browser's language preferences, with English as the fallback.
 
-1. **Ligar câmera**: abre a câmera traseira do celular. (Use o botão de **Flash** no canto superior direito se precisar de mais luz.)
-2. **Contar**: congela a imagem atual apenas na memória do aparelho e procura a barra central de cada peça e conta os pontos de cada lado.
-3. **Somar rodada**: adiciona o total da rodada ao placar no canto superior esquerdo (**Rodada X/13**), avança a rodada e **fecha a câmera automaticamente**.
-4. O jogo tem **13 rodadas**. Ao concluir a 13ª rodada, o app exibe a pontuação final e o botão **Nova partida**.
+## Play
 
-## Regras integradas
+1. Tap **Start camera** and allow camera access. Hold the phone parallel to the table. Keep all tiles in view and avoid strong reflections.
+2. Tap **Count**. Check the outlines and the number of tiles. Double blank scores 60 points.
+3. Tap a marked tile to correct or remove it. To include a missed tile, open **Review**, select both sides and tap **Add tile**.
+4. Tap **Add round** to record the score and close the camera. The starting double runs from 12|12 down to 0|0.
+5. Tap the scoreboard to see the current reading and previous rounds. The total includes only recorded rounds. **New game** clears the scores.
 
-- Peças Duplo-12 (`0` a `12` pontos em cada lado, independente das cores do conjunto).
-- **Duplo Branco (`0 | 0`) vale 60 pontos** automaticamente.
-- Confira a quantidade de peças antes de somar. Toque numa peça marcada para corrigir os lados ou removê-la.
-- Se faltou uma peça, toque em **Ajustar**, escolha os dois lados e toque em **Adicionar**. A peça entra na lista e no total, sem uma marca na foto.
-- Para melhorar a leitura, mantenha o celular paralelo à mesa, use luz uniforme e aproxime a câmera até as peças ocuparem o quadro sem cortar as bordas. Brilho forte, sombras, desfoque e peças sobrepostas podem causar erros.
+For a home screen shortcut, use **Add to Home Screen** in Safari on iPhone or **Install app** in Chrome on Android. The app caches its interface locally for offline use after successful installation.
 
-## Privacidade
+## How it works
 
-- **Nenhuma foto é salva** no dispositivo ou enviada para servidores. A imagem congelada fica apenas na memória temporária e é apagada assim que você soma a rodada ou desliga a câmera.
-- **O app dispensa login. Só as pontuações das rodadas ficam no armazenamento local do navegador quando disponível. O GitHub Pages recebe as requisições de acesso ao site.**
+The detector finds dark dividers and light tile bodies, resolves overlapping candidates, then counts colored pips in each half. Lighting, blur, occlusion and small tiles can affect accuracy. A web worker keeps the interface responsive, with an in-page fallback.
 
-## Desenvolvimento local
+Camera frames stay in memory on the device. Switching away closes the camera and discards the reading. Only recorded scores are saved in browser local storage. There are no accounts, analytics or image uploads. GitHub Pages serves the public files and may log requests. See [Security](SECURITY.md).
 
-```bash
+## Development
+
+Use Node.js 22 and npm.
+
+```sh
 npm ci
-npm run dev        # inicia em http://localhost:5173
-npm run typecheck  # checagem estrita de TypeScript
-npm test           # testes unitários com Vitest
-npm run build      # build de produção em dist/
+npm run dev
+npm run typecheck
+npm test
+npm run build
+npm run preview
 ```
+
+Run development and preview separately on port 5173. Camera access requires a secure context such as HTTPS or localhost. The build generates the static site in `dist/` and a versioned service worker for its assets. Relative URLs support the existing GitHub Pages project path. Keep the repository name and storage key stable to preserve existing links and scores.
+
+## License
+
+[MIT](LICENSE) © Rafael Novaes. Third-party dependencies retain their own licenses.

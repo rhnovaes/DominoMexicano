@@ -1,12 +1,12 @@
 {
   "name": "domino-mexicano",
   "private": true,
-  "version": "0.1.0",
-  "description": "Leitor e contador em tempo real de peças do dominó mexicano",
+  "version": "6.0.0",
+  "description": "Mobile camera scorekeeper for double-twelve Mexican Train dominoes",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node scripts/prepare-offline.mjs",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
     "test": "vitest run",
@@ -23,6 +23,7 @@
     "@vitejs/plugin-react": "^4.4.1",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",
-    "vitest": "^3.1.4"
-  }
+    "vitest": "^4.1.12"
+  },
+  "license": "MIT"
 }

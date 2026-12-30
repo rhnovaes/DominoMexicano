@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { useRef } from 'react';
 import { Minus, Plus, RotateCcw, Star, X } from 'lucide-react';
 import { scoreTile, type DetectedTile } from '../vision';
@@ -70,10 +71,10 @@ export function TileSheet({
         <div className="sheet-header">
           <div className="sheet-header__text">
             <h2 id="sheet-tiles-title" className="sheet-title">
-              Peças da rodada
+              {t.roundTiles}
             </h2>
             <p className="sheet-subtitle">
-              Toque em uma peça para editar ou remover.
+              {t.tapEdit}
             </p>
           </div>
           <button
@@ -81,7 +82,7 @@ export function TileSheet({
             type="button"
             className="icon-btn icon-btn--sm icon-btn--ghost"
             onClick={onClose}
-            aria-label="Fechar peças detectadas"
+            aria-label={t.closeTiles}
           >
             <X size={18} />
           </button>
@@ -102,11 +103,11 @@ export function TileSheet({
               </span>
             </div>
             <div className="tile-summary-bar__stat">
-              <span className="tile-summary-bar__label">Peças</span>
+              <span className="tile-summary-bar__label">{t.tilesLabel}</span>
               <span className="tile-summary-bar__value">{tiles.length}</span>
             </div>
             <div className="tile-summary-bar__stat">
-              <span className="tile-summary-bar__label">Duplo Branco</span>
+              <span className="tile-summary-bar__label">{t.blank}</span>
               <span
                 className={`tile-summary-bar__value ${
                   doubleBlankCount > 0 ? 'tile-summary-bar__value--gold' : ''
@@ -128,7 +129,7 @@ export function TileSheet({
           >
             {['A', 'B'].map(side => (
               <label key={side}>
-                Lado {side}
+                {t.side} {side}
                 <select name={side} required defaultValue="">
                   <option value="" disabled>–</option>
                   {PIP_VALUES.map(n => <option key={n} value={n}>{n}</option>)}
@@ -136,12 +137,12 @@ export function TileSheet({
               </label>
             ))}
             <button className="btn btn--primary btn--sm" type="submit">
-              <Plus size={16} aria-hidden="true" /> Adicionar
+              <Plus size={16} aria-hidden="true" /> {t.add}
             </button>
           </form>
 
           {selected && (
-            <div className="tile-editor" aria-label="Editor manual da peça selecionada">
+            <div className="tile-editor" aria-label={t.editor}>
               <div className="tile-editor__preview">
                 <MiniDomino
                   sideA={selected.tile.sideA}
@@ -153,7 +154,7 @@ export function TileSheet({
                 />
                 <div className="tile-editor__points">
                   <span className="tile-editor__points-label">
-                    {selected.tile.manualOverride ? 'Valor manual' : 'Valor da peça'}
+                    {selected.tile.manualOverride ? t.manualValue : t.tileValue}
                   </span>
                   <span
                     className={`tile-editor__points-value ${
@@ -169,7 +170,7 @@ export function TileSheet({
 
               <div className="tile-editor__controls">
                 <div className="value-stepper">
-                  <span className="value-stepper__label">Lado A</span>
+                  <span className="value-stepper__label">{t.side} A</span>
                   <div className="value-stepper__row">
                     <button
                       id="btn-side-a-dec"
@@ -177,7 +178,7 @@ export function TileSheet({
                       className="value-stepper__btn"
                       onClick={() => updateSide('A', selected.tile.sideA - 1)}
                       disabled={selected.tile.sideA <= 0}
-                      aria-label="Diminuir lado A"
+                      aria-label={`${t.decrease} A`}
                     >
                       <Minus size={16} />
                     </button>
@@ -188,7 +189,7 @@ export function TileSheet({
                       className="value-stepper__btn"
                       onClick={() => updateSide('A', selected.tile.sideA + 1)}
                       disabled={selected.tile.sideA >= 12}
-                      aria-label="Aumentar lado A"
+                      aria-label={`${t.increase} A`}
                     >
                       <Plus size={16} />
                     </button>
@@ -196,7 +197,7 @@ export function TileSheet({
                 </div>
 
                 <div className="value-stepper">
-                  <span className="value-stepper__label">Lado B</span>
+                  <span className="value-stepper__label">{t.side} B</span>
                   <div className="value-stepper__row">
                     <button
                       id="btn-side-b-dec"
@@ -204,7 +205,7 @@ export function TileSheet({
                       className="value-stepper__btn"
                       onClick={() => updateSide('B', selected.tile.sideB - 1)}
                       disabled={selected.tile.sideB <= 0}
-                      aria-label="Diminuir lado B"
+                      aria-label={`${t.decrease} B`}
                     >
                       <Minus size={16} />
                     </button>
@@ -215,7 +216,7 @@ export function TileSheet({
                       className="value-stepper__btn"
                       onClick={() => updateSide('B', selected.tile.sideB + 1)}
                       disabled={selected.tile.sideB >= 12}
-                      aria-label="Aumentar lado B"
+                      aria-label={`${t.increase} B`}
                     >
                       <Plus size={16} />
                     </button>
@@ -224,8 +225,8 @@ export function TileSheet({
               </div>
 
               <div className="value-stepper">
-                <span className="value-stepper__label">Atalho rápido · Lado A</span>
-                <div className="value-grid" role="group" aria-label="Escolher valor do lado A">
+                <span className="value-stepper__label">{t.quick} · {t.side} A</span>
+                <div className="value-grid" role="group" aria-label={`${t.choose} A`}>
                   {PIP_VALUES.map((n) => (
                     <button
                       key={`a-${n}`}
@@ -242,8 +243,8 @@ export function TileSheet({
               </div>
 
               <div className="value-stepper">
-                <span className="value-stepper__label">Atalho rápido · Lado B</span>
-                <div className="value-grid" role="group" aria-label="Escolher valor do lado B">
+                <span className="value-stepper__label">{t.quick} · {t.side} B</span>
+                <div className="value-grid" role="group" aria-label={`${t.choose} B`}>
                   {PIP_VALUES.map((n) => (
                     <button
                       key={`b-${n}`}
@@ -264,7 +265,7 @@ export function TileSheet({
                 className="btn btn--ghost btn--sm"
                 onClick={() => onRemoveTile(selected.tile.id)}
               >
-                Remover peça {selected.tile.sideA} | {selected.tile.sideB}
+                {t.remove} {selected.tile.sideA} | {selected.tile.sideB}
               </button>
               {selected.tile.manualOverride && selected.tile.id > 0 && (
                 <button
@@ -274,7 +275,7 @@ export function TileSheet({
                   onClick={() => onClearOverride(selected.tile.id)}
                 >
                   <RotateCcw size={14} aria-hidden="true" />
-                  <span>Restaurar automático</span>
+                  <span>{t.restore}</span>
                 </button>
               )}
             </div>
@@ -282,9 +283,9 @@ export function TileSheet({
 
           {scoredTiles.length === 0 ? (
             <div className="history-empty">
-              <strong>Nenhuma peça no quadro</strong>
+              <strong>{t.empty}</strong>
               <span>
-                Escolha os dois lados acima para adicionar uma peça ou faça uma nova leitura.
+                {t.emptyHelp}
               </span>
             </div>
           ) : (
@@ -328,17 +329,17 @@ export function TileSheet({
                       {isGold ? (
                         <span className="tile-chip__badge tile-chip__badge--gold">
                           <Star size={10} fill="currentColor" aria-hidden="true" />
-                          &nbsp;Duplo Branco · 60 pts
+                          &nbsp;{t.blank} · 60 pts
                         </span>
                       ) : tile.manualOverride ? (
                         <span className="tile-chip__badge">Manual</span>
                       ) : tile.isUncertain ? (
                         <span className="tile-chip__badge tile-chip__badge--warn">
-                          Incerta · tocar para corrigir
+                          {t.uncertain}
                         </span>
                       ) : (
                         <span className="tile-chip__badge">
-                          Confiança {Math.round(tile.confidence * 100)}%
+                          {t.confidence} {Math.round(tile.confidence * 100)}%
                         </span>
                       )}
                     </div>
@@ -351,7 +352,7 @@ export function TileSheet({
 
         <div className="sheet-footer">
           <span className="sheet-subtitle">
-            {tiles.length > 0 ? 'Toque na peça para editar os lados.' : 'Aguardando peças…'}
+            {tiles.length > 0 ? t.editHelp : t.waiting}
           </span>
           <button
             id="btn-done-tiles"
@@ -359,7 +360,7 @@ export function TileSheet({
             className="btn btn--primary btn--sm"
             onClick={onClose}
           >
-            Concluir
+            {t.done}
           </button>
         </div>
       </div>

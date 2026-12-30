@@ -1,3 +1,4 @@
+import { t } from './i18n';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
@@ -10,6 +11,7 @@ import {
   Sparkles,
   Star,
 } from 'lucide-react';
+import { MiniDomino } from './components/MiniDomino';
 import { GameSummaryModal } from './components/GameSummaryModal';
 import { TileSheet, type ReviewTile } from './components/TileSheet';
 import { ToastContainer, ToastMessage, ToastVariant } from './components/ToastContainer';
@@ -34,7 +36,7 @@ import {
   summarizeTiles,
 } from './vision';
 
-const OPTIMAL_RULES = DEFAULT_RULE_CONFIG; // Duplo branco (0 | 0) = 60 pontos
+const OPTIMAL_RULES = DEFAULT_RULE_CONFIG;
 const FEEDBACK_OPTS = { soundEnabled: true, hapticEnabled: true };
 
 interface FitTransform {
@@ -196,7 +198,7 @@ export function App() {
   const [capture, setCapture] = useState<DetectionFrame | null>(null);
   const [reviewTiles, setReviewTiles] = useState<ReviewTile[]>([]);
 
-  // Keep the initial reading intact for "Restaurar". Manually added tiles
+  // Keep the initial reading intact for restoring automatic values. Manually added tiles
   // have no location in the photo and contribute only to the list and score.
   const frozenFrame = useMemo(() => {
     if (!capture) return null;
@@ -266,6 +268,24 @@ export function App() {
     setIsTileSheetOpen(false);
   }, []);
 
+  // Do not keep an active camera or frozen frame in a background tab.
+  const stopCamera = camera.stopCamera;
+  useEffect(() => {
+    const release = () => {
+      stopCamera();
+      clearFrozenMemory();
+    };
+    const onVisibilityChange = () => {
+      if (document.hidden) release();
+    };
+    window.addEventListener('pagehide', release);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', release);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [clearFrozenMemory, stopCamera]);
+
   // Cleanup timers on unmount
   useEffect(() => {
     const timers = toastTimerMapRef.current;
@@ -318,7 +338,7 @@ export function App() {
     return () => ro.disconnect();
   }, [frozenFrame, repaintOverlay, selectedTileId]);
 
-  // Action 1: Ligar / Desligar câmera
+  // Start or stop the camera
   const handleToggleCamera = useCallback(async () => {
     unlockAudio();
     feedbackTap(FEEDBACK_OPTS);
@@ -330,7 +350,7 @@ export function App() {
     }
 
     if (game.isGameOver) {
-      showToast('Partida finalizada — inicie uma nova partida', 'gold', 2800);
+      showToast(t.finished, 'gold', 2800);
       setIsSummaryOpen(true);
       return;
     }
@@ -339,11 +359,11 @@ export function App() {
     const ok = await camera.startCamera();
     if (!ok) {
       feedbackError(FEEDBACK_OPTS);
-      showToast('Não foi possível abrir a câmera', 'error', 3200);
+      showToast(t.cameraFailed, 'error', 3200);
     }
   }, [camera, clearFrozenMemory, game.isGameOver, showToast]);
 
-  // Action 2: Contar (congela o quadro atual na memória e conta após congelar) / Nova leitura
+  // Freeze and count, or return to the live preview
   const handleFreezeAndCount = useCallback(() => {
     unlockAudio();
     if (!camera.isActive) return;
@@ -359,7 +379,7 @@ export function App() {
     const video = camera.videoRef.current;
     const frozenCanvas = frozenCanvasRef.current;
     if (!video || !frozenCanvas || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
-      showToast('Aguarde a imagem da câmera estabilizar', 'warning', 2200);
+      showToast(t.waitCamera, 'warning', 2200);
       return;
     }
 
@@ -373,7 +393,7 @@ export function App() {
     frozenCanvas.height = srcH;
     const ctx = frozenCanvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) {
-      showToast('Não foi possível capturar a imagem. Tente novamente.', 'error');
+      showToast(t.captureError, 'error');
       setIsCounting(false);
       return;
     }
@@ -382,7 +402,7 @@ export function App() {
       ctx.drawImage(video, 0, 0, srcW, srcH);
     } catch {
       setIsCounting(false);
-      showToast('Aguarde a câmera estabilizar e tente novamente', 'warning');
+      showToast(t.retryCamera, 'warning');
       return;
     }
     video.pause();
@@ -398,7 +418,7 @@ export function App() {
 
         if (result.tileCount === 0) {
           showToast(
-            'Nenhuma peça identificada — aproxime e tente novamente',
+            t.noTiles,
             'warning',
             3000
           );
@@ -407,7 +427,7 @@ export function App() {
           const dbText =
             result.doubleBlankCount > 0 ? ' · ★ 0|0 (60)' : '';
           showToast(
-            `${result.tileCount} ${result.tileCount === 1 ? 'peça' : 'peças'} · ${result.totalPoints} pts${dbText}`,
+            `${result.tileCount} ${result.tileCount === 1 ? t.tile : t.tiles} · ${result.totalPoints} pts${dbText}`,
             result.doubleBlankCount > 0 ? 'gold' : 'success',
             2600
           );
@@ -417,12 +437,12 @@ export function App() {
         clearFrozenMemory();
         void video.play().catch(() => undefined);
         feedbackError(FEEDBACK_OPTS);
-        showToast('Erro ao analisar o quadro. Tente novamente.', 'error', 2800);
+        showToast(t.analysisError, 'error', 2800);
       }
     );
   }, [camera, clearFrozenMemory, isFrozen, showToast]);
 
-  // Action 3: Somar rodada (soma ao placar, avança rodada 1..13, fecha a câmera e apaga frame!)
+  // Save the round and release the camera and image
   const handleAddRound = useCallback(() => {
     unlockAudio();
     if (!frozenFrame || !isFrozen) return;
@@ -440,28 +460,28 @@ export function App() {
     camera.stopCamera();
 
     if (completed >= MAX_ROUNDS) {
-      showToast(`Rodada ${MAX_ROUNDS} somada! Fim de partida`, 'gold', 3200);
+      showToast(t.lastRound, 'gold', 3200);
       setIsSummaryOpen(true);
     } else {
       showToast(
-        `Rodada ${completed} somada (+${roundPts} pts) · Câmera fechada`,
+        t.roundSaved(completed, roundPts),
         'success',
         2600
       );
     }
   }, [camera, clearFrozenMemory, frozenFrame, game, isFrozen, showToast]);
 
-  // Flash / Lanterna toggle
+  // Toggle the flashlight
   const handleToggleTorch = useCallback(async () => {
     unlockAudio();
     feedbackTap(FEEDBACK_OPTS);
     if (!camera.isActive) {
-      showToast('Ligue a câmera para ativar o flash', 'warning', 2200);
+      showToast(t.cameraFirst, 'warning', 2200);
       return;
     }
     const ok = await camera.toggleTorch();
     if (!ok) {
-      showToast('Flash indisponível neste aparelho', 'warning', 2400);
+      showToast(t.noFlash, 'warning', 2400);
     }
   }, [camera, showToast]);
 
@@ -525,9 +545,10 @@ export function App() {
     camera.stopCamera();
     game.resetGame();
     setIsSummaryOpen(false);
-    showToast('Nova partida iniciada · Rodada 1/13', 'gold', 2400);
+    showToast(t.newGameStarted, 'gold', 2400);
   }, [camera, clearFrozenMemory, game, showToast]);
 
+  const roundDouble = MAX_ROUNDS - game.currentRound;
   const roundTotal = frozenFrame?.totalPoints ?? 0;
   const canAddRound = isFrozen && frozenFrame !== null && !isCounting && !game.isGameOver;
   const hasDoubleBlank = (frozenFrame?.doubleBlankCount ?? 0) > 0;
@@ -574,21 +595,21 @@ export function App() {
         {!camera.isActive && !camera.isStarting && (
           <div className="idle-stage">
             <img
-              src="./assets/app-icon.png"
-              alt="Dominó Mexicano"
+              src="./assets/twelve-192.png"
+              alt=""
               className="idle-stage__icon"
               width={76}
               height={76}
             />
-            <h1 className="idle-stage__title">Dominó Mexicano</h1>
+            <h1 className="idle-stage__title">{t.appName}</h1>
             <p className="idle-stage__round tabular-nums">
               {game.isGameOver
-                ? `Partida encerrada · ${game.totalScore} pts`
-                : `Rodada ${game.currentRound} de ${MAX_ROUNDS}`}
+                ? `${t.gameOver} · ${game.totalScore} pts`
+                : t.roundNumber(game.currentRound, MAX_ROUNDS)}
             </p>
             <div className="idle-stage__rule">
               <Star size={14} fill="currentColor" aria-hidden="true" />
-              <span>Duplo Branco (0&nbsp;|&nbsp;0) = 60 pts</span>
+              <span>{t.blank} (0&nbsp;|&nbsp;0) = 60 pts</span>
             </div>
             {camera.error && (
               <div className="welcome-error" role="alert">
@@ -596,7 +617,7 @@ export function App() {
               </div>
             )}
             <p className="idle-stage__privacy">
-              Fotos processadas no celular · Sem login · v5
+              {t.privacy} · v6
             </p>
           </div>
         )}
@@ -605,7 +626,7 @@ export function App() {
         {camera.isStarting && (
           <div className="idle-stage">
             <div className="spinner-ring" aria-hidden="true" />
-            <p className="idle-stage__round">Abrindo câmera…</p>
+            <p className="idle-stage__round">{t.opening}</p>
           </div>
         )}
 
@@ -617,7 +638,7 @@ export function App() {
             <span className="scan-frame__corner scan-frame__corner--bl" />
             <span className="scan-frame__corner scan-frame__corner--br" />
             <span className="scan-frame__hint">
-              Enquadre as peças e toque em Contar
+              {t.aim}
             </span>
           </div>
         )}
@@ -632,10 +653,11 @@ export function App() {
               feedbackTap(FEEDBACK_OPTS);
               setIsSummaryOpen(true);
             }}
-            aria-label={`Placar: ${game.totalScore} pontos, rodada ${game.currentRound} de ${MAX_ROUNDS}. Toque para ver detalhes.`}
+            aria-label={t.scoreLabel(game.totalScore, roundDouble)}
           >
             <span className="hud-scoreboard__round tabular-nums">
-              Rodada {game.currentRound}/{MAX_ROUNDS}
+              {t.round}:
+              <MiniDomino sideA={roundDouble} sideB={roundDouble} size="sm" horizontal />
             </span>
             <span
               className={`hud-scoreboard__total tabular-nums ${scoreBump ? 'score-total--bumped' : ''}`}
@@ -649,9 +671,9 @@ export function App() {
             type="button"
             className={`hud-flash-btn ${camera.torchOn ? 'hud-flash-btn--on' : ''}`}
             onClick={handleToggleTorch}
-            aria-label={camera.torchOn ? 'Desativar flash' : 'Ativar flash'}
+            aria-label={camera.torchOn ? t.flashOff : t.flashOn}
             aria-pressed={camera.torchOn}
-            title={camera.torchOn ? 'Desativar flash' : 'Ativar flash'}
+            title={camera.torchOn ? t.flashOff : t.flashOn}
           >
             {camera.torchOn ? <Flashlight size={22} /> : <FlashlightOff size={22} />}
           </button>
@@ -662,14 +684,14 @@ export function App() {
           <div className="frozen-summary-bar" role="status" aria-live="polite">
             <div className={`frozen-summary-pill ${hasDoubleBlank ? 'frozen-summary-pill--gold' : ''}`}>
               <span className="frozen-summary-pill__label">
-                Nesta rodada
+                {t.thisRound}
               </span>
               <strong className="frozen-summary-pill__score tabular-nums">
                 {roundTotal} pts
               </strong>
               <span className="frozen-summary-pill__meta tabular-nums">
                 {frozenFrame.tileCount}{' '}
-                {frozenFrame.tileCount === 1 ? 'peça' : 'peças'}
+                {frozenFrame.tileCount === 1 ? t.tile : t.tiles}
                 {hasDoubleBlank && (
                   <>
                     {' · '}
@@ -687,7 +709,7 @@ export function App() {
                   setIsTileSheetOpen(true);
                 }}
               >
-                Ajustar
+                {t.adjust}
               </button>
             </div>
           </div>
@@ -697,9 +719,8 @@ export function App() {
         {!isTileSheetOpen && <ToastContainer toasts={toasts} onDismiss={dismissToast} />}
 
         {/* BOTTOM DOCK — EXACTLY 3 LARGE, SIMPLE, THUMB-FRIENDLY BUTTONS */}
-        <nav className="simple-dock" aria-label="Controles principais">
+        <nav className="simple-dock" aria-label={t.controls}>
           <div className="simple-dock__grid">
-            {/* Button 1: Ligar / Desligar câmera */}
             <button
               id="btn-toggle-camera"
               type="button"
@@ -710,17 +731,16 @@ export function App() {
               {camera.isActive ? (
                 <>
                   <CameraOff size={24} aria-hidden="true" />
-                  <span>Desligar câmera</span>
+                  <span>{t.cameraOff}</span>
                 </>
               ) : (
                 <>
                   <Camera size={24} aria-hidden="true" />
-                  <span>Ligar câmera</span>
+                  <span>{t.cameraOn}</span>
                 </>
               )}
             </button>
 
-            {/* Button 2: Contar (congela e conta) / Nova leitura */}
             <button
               id="btn-count"
               type="button"
@@ -729,21 +749,20 @@ export function App() {
               disabled={!camera.isActive || isCounting}
             >
               {isCounting ? (
-                <span>Contando…</span>
+                <span>{t.counting}</span>
               ) : isFrozen ? (
                 <>
                   <RotateCcw size={24} aria-hidden="true" />
-                  <span>Nova leitura</span>
+                  <span>{t.rescan}</span>
                 </>
               ) : (
                 <>
                   <Scan size={24} aria-hidden="true" />
-                  <span>Contar</span>
+                  <span>{t.count}</span>
                 </>
               )}
             </button>
 
-            {/* Button 3: Somar rodada (totaliza, avança rodada e fecha câmera) */}
             <button
               id="btn-sum-round"
               type="button"
@@ -752,7 +771,7 @@ export function App() {
               disabled={!canAddRound}
             >
               <Plus size={24} aria-hidden="true" />
-              <span>Somar rodada</span>
+              <span>{t.saveRound}</span>
             </button>
           </div>
         </nav>
@@ -773,14 +792,15 @@ export function App() {
         )}
 
         {/* Minimal 13-round scoreboard / end-of-game modal */}
-        <GameSummaryModal
-          isOpen={isSummaryOpen}
-          isGameOver={game.isGameOver}
-          roundScores={game.roundScores}
-          totalScore={game.totalScore}
-          onClose={() => setIsSummaryOpen(false)}
-          onResetGame={handleResetGame}
-        />
+        {isSummaryOpen && (
+          <GameSummaryModal
+            roundScores={game.roundScores}
+            totalScore={game.totalScore}
+            pendingScore={frozenFrame?.totalPoints}
+            onClose={() => setIsSummaryOpen(false)}
+            onResetGame={handleResetGame}
+          />
+        )}
       </div>
     </div>
   );

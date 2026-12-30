@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 
 export type CameraFacingMode = 'environment' | 'user';
@@ -76,15 +77,15 @@ const DEFAULT_CAPABILITIES: CameraCapabilities = {
 
 export const CAMERA_ERROR_MESSAGES: Record<CameraErrorCode, string> = {
   denied:
-    'Permissão da câmera negada. Autorize o acesso à câmera nas configurações do navegador e tente novamente.',
+    t.denied,
   'not-found':
-    'Nenhuma câmera foi encontrada neste dispositivo. Verifique se há uma câmera conectada ou habilitada.',
+    t.notFound,
   'not-supported':
-    'Este navegador não oferece suporte à captura de vídeo pela câmera em tempo real.',
+    t.unsupported,
   'insecure-context':
-    'O acesso à câmera exige uma conexão segura (HTTPS) ou localhost.',
+    t.insecure,
   unknown:
-    'Não foi possível iniciar a câmera. Feche outros apps que estejam usando a câmera e tente novamente.',
+    t.unknown,
 };
 
 function isLocalhostHostname(hostname: string): boolean {

@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { memo } from 'react';
 
 export interface MiniDominoProps {
@@ -10,10 +11,7 @@ export interface MiniDominoProps {
   className?: string;
 }
 
-/**
- * Posições [coluna, linha] em grade 3×3 para valores 1..9
- * e grade densa 3×4 para valores 10..12.
- */
+// Grid coordinates for 3×3 and 3×4 pip patterns.
 const PIP_GRID_CELLS: Record<number, ReadonlyArray<readonly [number, number]>> = {
   0: [],
   1: [[2, 2]],
@@ -128,9 +126,9 @@ function DominoHalf({ value }: { value: number }) {
 
   if (safe === 0) {
     return (
-      <div className="mini-domino__half" aria-hidden="true">
+      <span className="mini-domino__half" aria-hidden="true">
         <span className="mini-domino__blank-mark" />
-      </div>
+      </span>
     );
   }
 
@@ -138,8 +136,8 @@ function DominoHalf({ value }: { value: number }) {
   const isDense = safe >= 10;
 
   return (
-    <div className="mini-domino__half" aria-hidden="true">
-      <div className={isDense ? 'mini-domino__pips mini-domino__pips--dense' : 'mini-domino__pips'}>
+    <span className="mini-domino__half" aria-hidden="true">
+      <span className={isDense ? 'mini-domino__pips mini-domino__pips--dense' : 'mini-domino__pips'}>
         {cells.map(([col, row], idx) => (
           <span
             key={idx}
@@ -148,15 +146,11 @@ function DominoHalf({ value }: { value: number }) {
             style={{ gridColumn: col, gridRow: row }}
           />
         ))}
-      </div>
-    </div>
+      </span>
+    </span>
   );
 }
 
-/**
- * Miniatura estilizada em CSS de uma peça de Dominó Mexicano (Duplo-12)
- * com pintas coloridas fiéis ao conjunto tradicional.
- */
 export const MiniDomino = memo(function MiniDomino({
   sideA,
   sideB,
@@ -181,17 +175,15 @@ export const MiniDomino = memo(function MiniDomino({
     .filter(Boolean)
     .join(' ');
 
-  const ariaLabel = doubleBlank
-    ? 'Peça duplo branco 0 e 0'
-    : `Peça ${a} e ${b}`;
+  const ariaLabel = t.tileLabel(a, b);
 
   return (
-    <div className={classes} role="img" aria-label={ariaLabel}>
+    <span className={classes} role="img" aria-label={ariaLabel}>
       <DominoHalf value={a} />
-      <div className="mini-domino__divider" aria-hidden="true">
+      <span className="mini-domino__divider" aria-hidden="true">
         <span className="mini-domino__pin" />
-      </div>
+      </span>
       <DominoHalf value={b} />
-    </div>
+    </span>
   );
 });
