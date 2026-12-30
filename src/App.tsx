@@ -600,18 +600,6 @@ export function App() {
                 ? `${t.gameOver} · ${game.totalScore} pts`
                 : t.roundNumber(game.currentRound, MAX_ROUNDS)}
             </p>
-            {!game.isGameOver && (
-              <button
-                id="btn-zero-round"
-                type="button"
-                className="btn idle-stage__zero"
-                disabled={scoreBump}
-                onClick={() => saveRound(0)}
-              >
-                <Trophy size={18} aria-hidden="true" />
-                {t.zeroPoints}
-              </button>
-            )}
             <div className="idle-stage__rule">
               <Star size={14} fill="currentColor" aria-hidden="true" />
               <span>{t.blank} (0&nbsp;|&nbsp;0) = 60 pts</span>
@@ -723,7 +711,7 @@ export function App() {
         {/* Toast feedback */}
         {!isTileSheetOpen && !isSummaryOpen && <ToastContainer toasts={toasts} onDismiss={dismissToast} />}
 
-        {/* BOTTOM DOCK — EXACTLY 3 LARGE, SIMPLE, THUMB-FRIENDLY BUTTONS */}
+        {/* The zero-point shortcut is available before opening the camera. */}
         <nav className="simple-dock" aria-label={t.controls}>
           <div className="simple-dock__grid">
             <button
@@ -745,6 +733,19 @@ export function App() {
                 </>
               )}
             </button>
+
+            {!camera.isActive && !camera.isStarting && !game.isGameOver && (
+              <button
+                id="btn-zero-round"
+                type="button"
+                className="big-action big-action--secondary"
+                disabled={scoreBump}
+                onClick={() => saveRound(0)}
+              >
+                <Trophy size={24} aria-hidden="true" />
+                <span>{t.zeroPoints}</span>
+              </button>
+            )}
 
             <button
               id="btn-count"

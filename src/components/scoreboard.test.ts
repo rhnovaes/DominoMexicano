@@ -35,6 +35,14 @@ describe('double-twelve scoreboard', () => {
 });
 
 describe('zero-point shortcut', () => {
+  it('uses the same action style as the camera in the control dock', () => {
+    const markup = renderToStaticMarkup(createElement(App));
+    const dock = markup.slice(markup.indexOf('<nav'), markup.indexOf('</nav>'));
+    for (const id of ['btn-toggle-camera', 'btn-zero-round']) {
+      expect(dock).toContain(`id="${id}" type="button" class="big-action big-action--secondary"`);
+    }
+  });
+
   it('is available with the camera off, including on the last round', () => {
     const roundScores = Array(12).fill(8);
     vi.stubGlobal('window', {

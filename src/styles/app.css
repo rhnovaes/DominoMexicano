@@ -2214,7 +2214,7 @@ svg {
 }
 
 /* --------------------------------------------------------------------------
-   16. Simplified 3-Button Freeze-and-Count Interface (13-Round Game)
+   16. Freeze-and-Count Interface (13-Round Game)
    -------------------------------------------------------------------------- */
 .frozen-canvas {
   position: absolute;
@@ -2337,7 +2337,7 @@ svg {
   align-items: center;
   justify-content: center;
   gap: var(--space-3);
-  padding: 96px 28px 156px;
+  padding: 96px 28px calc(196px + var(--safe-bottom));
   text-align: center;
   background: radial-gradient(
     ellipse at 50% 42%,
@@ -2367,17 +2367,6 @@ svg {
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
   color: var(--text-secondary);
-}
-
-.idle-stage__zero {
-  min-height: 48px;
-  min-width: 172px;
-  background: var(--accent-sage-soft);
-  color: #b7e7cd;
-  border: 1px solid var(--border-sage);
-  border-radius: var(--radius-pill);
-  font-size: 1rem;
-  touch-action: manipulation;
 }
 
 .idle-stage__rule {
@@ -2506,8 +2495,15 @@ svg {
 
 .simple-dock__grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
   gap: var(--space-2);
+}
+
+/* Keep the shortcut directly beneath the camera in both orientations. */
+#btn-zero-round {
+  grid-area: 2 / 1;
+  touch-action: manipulation;
 }
 
 .big-action {
@@ -2640,7 +2636,7 @@ svg {
   .round-score-button { gap: 5px; font-size: 12px; }
 }
 
-/* Keep toasts comfortably above the 3-button dock + frozen summary pill */
+/* Keep toasts comfortably above the control dock + frozen summary pill */
 .toast-container {
   bottom: auto;
   top: calc(var(--safe-top) + 84px);
@@ -2702,7 +2698,7 @@ svg {
 }
 
 @media (max-height: 680px) {
-  .idle-stage { padding: 88px 16px 110px; gap: 8px; }
+  .idle-stage { padding: 88px 16px calc(192px + var(--safe-bottom)); gap: 8px; }
   .idle-stage__icon { width: 52px; height: 52px; }
   .idle-stage__title { font-size: 1.35rem; }
 }
@@ -2718,13 +2714,13 @@ svg {
   }
   .round-editor small, .round-editor__actions { grid-column: 1 / -1; }
   .camera-frame { inset: 0 104px 0 144px; }
-  .simple-dock { left: auto; top: 0; width: 106px; }
+  .simple-dock { left: auto; top: 0; width: 106px; padding-block: 6px; overflow-y: auto; }
   .simple-dock__grid { grid-template-columns: 1fr; }
   .simple-top-bar { right: auto; flex-direction: column; padding: 8px; }
   .hud-scoreboard { min-width: 0; padding: 8px; }
   .frozen-summary-bar { right: auto; bottom: 10px; width: 112px; padding: 4px; }
   .frozen-summary-pill { border-radius: var(--radius-lg); padding: 8px; }
   .frozen-summary-pill__label, .scan-frame { display: none; }
-  .big-action { min-height: 68px; }
+  .big-action { min-height: 68px; padding-block: 4px; gap: 4px; }
   .bottom-sheet { max-height: 100dvh; }
 }

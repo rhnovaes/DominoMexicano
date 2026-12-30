@@ -6,7 +6,7 @@ A double-twelve domino counter for phones. It reads tiles from a single camera f
 
 ## Play
 
-If you won the round, tap **0 points** on the home screen. It saves zero immediately and advances the game without starting the camera. After the last round it opens the final scoreboard.
+If you won the round, tap **0 points** directly below **Start camera** on the home screen. It saves zero immediately and advances the game without starting the camera. After the last round it opens the final scoreboard.
 
 1. Tap **Start camera** and allow camera access. For best results, hold the phone close to parallel to the table and let the camera focus. Keep all tiles in view and avoid strong reflections.
 2. Tap **Count**. Check the outlines and the number of tiles. Double blank scores 60 points.
