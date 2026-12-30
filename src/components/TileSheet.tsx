@@ -1,9 +1,16 @@
+import { useRef } from 'react';
 import { Minus, Plus, RotateCcw, Star, X } from 'lucide-react';
 import { scoreTile, type DetectedTile } from '../vision';
 import { MiniDomino } from './MiniDomino';
 
+export type ReviewTile = Pick<DetectedTile,
+  'id' | 'sideA' | 'sideB' | 'manualOverride' | 'isUncertain' | 'confidence'
+>;
+
 export interface TileSheetProps {
-  tiles: DetectedTile[];
+  tiles: ReviewTile[];
+  onAddTile: (a: number, b: number) => void;
+  onRemoveTile: (id: number) => void;
   selectedTileId: number | null;
   doubleBlankWorth60: boolean;
   onSelectTile: (id: number | null) => void;
@@ -19,10 +26,13 @@ export function TileSheet({
   selectedTileId,
   doubleBlankWorth60,
   onSelectTile,
+  onAddTile,
+  onRemoveTile,
   onOverrideTile,
   onClearOverride,
   onClose,
 }: TileSheetProps) {
+  const bodyRef = useRef<HTMLDivElement>(null);
   const rules = { doubleBlankWorth60 };
   const scoredTiles = tiles.map((tile) => ({
     tile,
@@ -60,10 +70,10 @@ export function TileSheet({
         <div className="sheet-header">
           <div className="sheet-header__text">
             <h2 id="sheet-tiles-title" className="sheet-title">
-              Peças detectadas
+              Peças da rodada
             </h2>
             <p className="sheet-subtitle">
-              Toque em qualquer peça para revisar ou corrigir manualmente.
+              Toque em uma peça para editar ou remover.
             </p>
           </div>
           <button
@@ -77,7 +87,7 @@ export function TileSheet({
           </button>
         </div>
 
-        <div className="sheet-body">
+        <div ref={bodyRef} className="sheet-body">
           <div className="tile-summary-bar">
             <div className="tile-summary-bar__stat">
               <span className="tile-summary-bar__label">Total</span>
@@ -106,6 +116,29 @@ export function TileSheet({
               </span>
             </div>
           </div>
+
+          <form
+            className="add-tile"
+            onSubmit={(event) => {
+              event.preventDefault();
+              const values = new FormData(event.currentTarget);
+              onAddTile(Number(values.get('A')), Number(values.get('B')));
+              event.currentTarget.reset();
+            }}
+          >
+            {['A', 'B'].map(side => (
+              <label key={side}>
+                Lado {side}
+                <select name={side} required defaultValue="">
+                  <option value="" disabled>–</option>
+                  {PIP_VALUES.map(n => <option key={n} value={n}>{n}</option>)}
+                </select>
+              </label>
+            ))}
+            <button className="btn btn--primary btn--sm" type="submit">
+              <Plus size={16} aria-hidden="true" /> Adicionar
+            </button>
+          </form>
 
           {selected && (
             <div className="tile-editor" aria-label="Editor manual da peça selecionada">
@@ -226,7 +259,14 @@ export function TileSheet({
                 </div>
               </div>
 
-              {selected.tile.manualOverride && (
+              <button
+                type="button"
+                className="btn btn--ghost btn--sm"
+                onClick={() => onRemoveTile(selected.tile.id)}
+              >
+                Remover peça {selected.tile.sideA} | {selected.tile.sideB}
+              </button>
+              {selected.tile.manualOverride && selected.tile.id > 0 && (
                 <button
                   id="btn-clear-override"
                   type="button"
@@ -244,7 +284,7 @@ export function TileSheet({
             <div className="history-empty">
               <strong>Nenhuma peça no quadro</strong>
               <span>
-                Enquadre suas peças de dominó sobre uma superfície escura ou fosca para iniciar a contagem.
+                Escolha os dois lados acima para adicionar uma peça ou faça uma nova leitura.
               </span>
             </div>
           ) : (
@@ -267,7 +307,10 @@ export function TileSheet({
                     key={tile.id}
                     type="button"
                     className={classes}
-                    onClick={() => onSelectTile(isSelected ? null : tile.id)}
+                    onClick={() => {
+                      onSelectTile(isSelected ? null : tile.id);
+                      if (!isSelected && bodyRef.current) bodyRef.current.scrollTop = 0;
+                    }}
                     aria-pressed={isSelected}
                   >
                     <MiniDomino

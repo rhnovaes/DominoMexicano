@@ -448,6 +448,12 @@ function trySplitMergedComponent(
     }
   }
 
+  // A uniform square may be just one blank half, not two dominoes.
+  // Only cut where the original mask actually has a gap.
+  if (binTotal[bestBin] > 0 && binMaskCount[bestBin] > binTotal[bestBin] * 0.85) {
+    return null;
+  }
+
   const splitT = tMin + ((bestBin + 0.5) / bins) * tRange;
   const left: number[] = [];
   const right: number[] = [];
@@ -611,8 +617,11 @@ export function segmentTiles(
     }
   }
 
-  // Single 3x3 close seals thin center grooves/edge nicks, then flood-fill fills dense pips
-  const closed = erode3x3(fillHoles(dilate3x3(rawMask, w, h), w, h), w, h);
+  // Close gaps up to four pixels so an edge-to-edge divider does not turn
+  // a double blank into two separate squares. Keep rawMask for seam checks.
+  const expanded = dilate3x3(dilate3x3(rawMask, w, h), w, h);
+  const filled = fillHoles(expanded, w, h);
+  const closed = erode3x3(erode3x3(filled, w, h), w, h);
 
   const visited = new Uint8Array(total);
   const stack = new Int32Array(total);

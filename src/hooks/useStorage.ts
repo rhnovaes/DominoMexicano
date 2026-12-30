@@ -40,7 +40,7 @@ export function normalizeGameState(raw: unknown): GameState {
 }
 
 export function loadGameState(): GameState {
-  if (typeof window === 'undefined' || !window.localStorage) {
+  if (typeof window === 'undefined') {
     return { roundScores: [] };
   }
   try {
@@ -53,7 +53,7 @@ export function loadGameState(): GameState {
 }
 
 export function saveGameState(state: GameState): void {
-  if (typeof window === 'undefined' || !window.localStorage) return;
+  if (typeof window === 'undefined') return;
   try {
     const safe = normalizeGameState(state);
     window.localStorage.setItem(GAME_STORAGE_KEY, JSON.stringify(safe));

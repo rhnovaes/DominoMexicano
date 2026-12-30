@@ -419,12 +419,10 @@ function splitMergedBlob(
         const pmin = Math.max(1, Math.min(p.w, p.h));
         return pmaj / pmin <= 1.7 && p.area >= 70;
       });
-      const quality =
-        okParts.length === parts.length
-          ? parts.length * 10
-          : okParts.length * 6 - (parts.length - okParts.length) * 3;
-      if (quality > bestScore && okParts.length >= 2) {
-        bestScore = quality;
+      // A partial split would discard any still-connected pair in the
+      // middle of a row. Keep the entire blob for the distance transform.
+      if (okParts.length === parts.length && okParts.length > bestScore) {
+        bestScore = okParts.length;
         bestParts = okParts;
       }
     }
@@ -606,6 +604,16 @@ function splitMergedBlob(
   return out;
 }
 
+// Each half has fewer than 12,000 samples. Histograms avoid sorting
+// thousands of floating-point values four times per half on mobile.
+function valueAtRank(histogram: Uint16Array, rank: number): number {
+  for (let i = 0; i < histogram.length; i++) {
+    rank -= histogram[i];
+    if (rank < 0) return i;
+  }
+  return 255;
+}
+
 function analyzeHalf(
   patch: Float32Array,
   patchW: number,
@@ -621,34 +629,34 @@ function analyzeHalf(
 
   // 1. Estimate ivory background RGB robustly from the brightest low-chroma pixels
   const lums = new Float32Array(countPx);
+  const histogram = new Uint16Array(256);
   for (let y = 0; y < gh; y++) {
     for (let x = 0; x < gw; x++) {
       const pi = ((y0 + y) * patchW + (x0 + x)) * 3;
-      lums[y * gw + x] = luminance(patch[pi], patch[pi + 1], patch[pi + 2]);
+      const lum = luminance(patch[pi], patch[pi + 1], patch[pi + 2]);
+      lums[y * gw + x] = lum;
+      histogram[Math.floor(lum)]++;
     }
   }
-  const sortedLums = Float32Array.from(lums).sort();
-  const brightCut = sortedLums[Math.floor(countPx * 0.65)];
-
-  const rs: number[] = [];
-  const gs: number[] = [];
-  const bs: number[] = [];
+  const brightCut = valueAtRank(histogram, Math.floor(countPx * 0.65));
+  const red = new Uint16Array(256);
+  const green = new Uint16Array(256);
+  const blue = new Uint16Array(256);
+  let brightCount = 0;
   for (let y = 0; y < gh; y++) {
     for (let x = 0; x < gw; x++) {
-      const idx = y * gw + x;
-      if (lums[idx] < brightCut) continue;
+      if (lums[y * gw + x] < brightCut) continue;
       const pi = ((y0 + y) * patchW + (x0 + x)) * 3;
-      rs.push(patch[pi]);
-      gs.push(patch[pi + 1]);
-      bs.push(patch[pi + 2]);
+      red[Math.round(patch[pi])]++;
+      green[Math.round(patch[pi + 1])]++;
+      blue[Math.round(patch[pi + 2])]++;
+      brightCount++;
     }
   }
-  rs.sort((a, b) => a - b);
-  gs.sort((a, b) => a - b);
-  bs.sort((a, b) => a - b);
-  const mid = rs.length >> 1;
-  const bg: [number, number, number] =
-    rs.length > 0 ? [rs[mid], gs[mid], bs[mid]] : [210, 200, 185];
+  const mid = brightCount >> 1;
+  const bg: [number, number, number] = [
+    valueAtRank(red, mid), valueAtRank(green, mid), valueAtRank(blue, mid),
+  ];
   const bgLum = luminance(bg[0], bg[1], bg[2]);
   const bgSat = Math.max(bg[0], bg[1], bg[2]) - Math.min(bg[0], bg[1], bg[2]);
 

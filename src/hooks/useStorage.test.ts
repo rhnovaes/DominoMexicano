@@ -65,3 +65,11 @@ describe('useGameStorage (anonymous 13-round scoring)', () => {
     expect(loadGameState()).toEqual({ roundScores: [] });
   });
 });
+
+it('keeps working if browser privacy settings block access to localStorage', () => {
+  Object.defineProperty(window, 'localStorage', {
+    get() { throw new DOMException('Access denied', 'SecurityError'); },
+  });
+  expect(loadGameState()).toEqual({ roundScores: [] });
+  expect(() => saveGameState({ roundScores: [232] })).not.toThrow();
+});

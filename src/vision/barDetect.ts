@@ -128,9 +128,9 @@ export function detectScoredDividerBarCandidates(
   // 2. Connected components for elongated straight divider bars
   const visited = new Uint8Array(n);
   const queue = new Int32Array(n);
-  const minArea = Math.max(50, Math.round(minSide * minSide * 0.00018));
+  const minArea = Math.max(32, Math.round(minSide * minSide * 0.00006));
   const maxArea = Math.round(n * 0.025);
-  const minBarLen = minSide * 0.045;
+  const minBarLen = Math.max(18, minSide * 0.029);
   const maxBarLen = minSide * 0.44;
 
   const rawRecords: RawBarRecord[] = [];
@@ -260,7 +260,10 @@ export function detectScoredDividerBarCandidates(
       let flankLumPos = 0;
       let flankNegCnt = 0;
       let flankPosCnt = 0;
-      const sampleDist = barWid * 0.5 + Math.max(4, barLen * 0.065);
+      // Stay in the narrow ivory strip between the bar and the nearest pips.
+      // A fixed 4 px margin lands on the dots of small, crowded tiles. Area
+      // per unit length is less sensitive to a stray edge pixel than the box.
+      const sampleDist = (area / barLen) * 0.5 + Math.max(1.35, barLen * 0.042);
       for (const t of [-0.35, -0.15, 0, 0.15, 0.35]) {
         for (const s of [-1, 1]) {
           const fx = mx + t * barLen * ux + s * sampleDist * vx;

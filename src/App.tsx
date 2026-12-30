@@ -11,8 +11,9 @@ import {
   Star,
 } from 'lucide-react';
 import { GameSummaryModal } from './components/GameSummaryModal';
-import { TileSheet } from './components/TileSheet';
+import { TileSheet, type ReviewTile } from './components/TileSheet';
 import { ToastContainer, ToastMessage, ToastVariant } from './components/ToastContainer';
+import { analyzeCapture } from './vision/capture';
 import { useCamera } from './hooks/useCamera';
 import { MAX_ROUNDS, useGameStorage } from './hooks/useStorage';
 import {
@@ -25,34 +26,18 @@ import {
 } from './utils/audioHaptics';
 import {
   DEFAULT_RULE_CONFIG,
-  DEFAULT_VISION_CONFIG,
   DetectionFrame,
   DetectedTile,
   Point,
-  detectFrame,
   drawOverlay,
   scoreTile,
   summarizeTiles,
 } from './vision';
 
 const OPTIMAL_RULES = DEFAULT_RULE_CONFIG; // Duplo branco (0 | 0) = 60 pontos
-const OPTIMAL_VISION = {
-  ...DEFAULT_VISION_CONFIG,
-  sensitivity: 0.5,
-  maxProcessingWidth: 1024,
-  showDebugPipDots: true,
-};
-
 const FEEDBACK_OPTS = { soundEnabled: true, hapticEnabled: true };
 
-interface AutoTileSnapshot {
-  sideA: number;
-  sideB: number;
-  isUncertain: boolean;
-  confidence: number;
-}
-
-interface CoverTransform {
+interface FitTransform {
   drawW: number;
   drawH: number;
   offsetX: number;
@@ -61,18 +46,18 @@ interface CoverTransform {
   scaleY: number;
 }
 
-function computeCoverTransform(
+function computeFitTransform(
   srcW: number,
   srcH: number,
   dstW: number,
   dstH: number
-): CoverTransform {
+): FitTransform {
   const safeSrcW = Math.max(1, srcW);
   const safeSrcH = Math.max(1, srcH);
   const safeDstW = Math.max(1, dstW);
   const safeDstH = Math.max(1, dstH);
 
-  const scale = Math.max(safeDstW / safeSrcW, safeDstH / safeSrcH);
+  const scale = Math.min(safeDstW / safeSrcW, safeDstH / safeSrcH);
   const drawW = safeSrcW * scale;
   const drawH = safeSrcH * scale;
   const offsetX = (safeDstW - drawW) * 0.5;
@@ -96,7 +81,7 @@ function hitTestStageTile(
   stageH: number,
   mirrored: boolean
 ): DetectedTile | null {
-  const t = computeCoverTransform(frame.frameWidth, frame.frameHeight, stageW, stageH);
+  const t = computeFitTransform(frame.frameWidth, frame.frameHeight, stageW, stageH);
   const scale = 0.5 * (t.scaleX + t.scaleY);
 
   let best: DetectedTile | null = null;
@@ -154,7 +139,7 @@ function paintAlignedOverlay(
 
   if (!frame || frame.frameWidth <= 0 || frame.frameHeight <= 0) return;
 
-  const t = computeCoverTransform(frame.frameWidth, frame.frameHeight, targetW, targetH);
+  const t = computeFitTransform(frame.frameWidth, frame.frameHeight, targetW, targetH);
   const projPt = (p: Point): Point => ({
     x: mirrored
       ? targetW - (t.offsetX + p.x * t.scaleX)
@@ -202,13 +187,31 @@ export function App() {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const frozenCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const autoSnapshotsRef = useRef<Map<number, AutoTileSnapshot>>(new Map());
+  const cancelCapture = useRef<(() => void) | null>(null);
   const toastTimerMapRef = useRef<Map<number, number>>(new Map());
   const toastIdRef = useRef(1);
 
   const [isFrozen, setIsFrozen] = useState(false);
   const [isCounting, setIsCounting] = useState(false);
-  const [frozenFrame, setFrozenFrame] = useState<DetectionFrame | null>(null);
+  const [capture, setCapture] = useState<DetectionFrame | null>(null);
+  const [reviewTiles, setReviewTiles] = useState<ReviewTile[]>([]);
+
+  // Keep the initial reading intact for "Restaurar". Manually added tiles
+  // have no location in the photo and contribute only to the list and score.
+  const frozenFrame = useMemo(() => {
+    if (!capture) return null;
+    const edits = new Map(reviewTiles.map(tile => [tile.id, tile]));
+    const tiles = capture.tiles.flatMap(original => {
+      const edit = edits.get(original.id);
+      if (!edit) return [];
+      if (!edit.manualOverride) return [original];
+      return [{
+        ...original, ...edit, ...scoreTile(edit.sideA, edit.sideB),
+        pipDotsA: [], pipDotsB: [],
+      }];
+    });
+    return { ...capture, tiles, ...summarizeTiles(reviewTiles) };
+  }, [capture, reviewTiles]);
   const [selectedTileId, setSelectedTileId] = useState<number | null>(null);
   const [isTileSheetOpen, setIsTileSheetOpen] = useState(false);
   const [isSummaryOpen, setIsSummaryOpen] = useState(false);
@@ -253,8 +256,11 @@ export function App() {
       const ctx = oc.getContext('2d');
       ctx?.clearRect(0, 0, oc.width, oc.height);
     }
-    autoSnapshotsRef.current.clear();
-    setFrozenFrame(null);
+    cancelCapture.current?.();
+    cancelCapture.current = null;
+    setIsCounting(false);
+    setCapture(null);
+    setReviewTiles([]);
     setIsFrozen(false);
     setSelectedTileId(null);
     setIsTileSheetOpen(false);
@@ -264,6 +270,7 @@ export function App() {
   useEffect(() => {
     const timers = toastTimerMapRef.current;
     return () => {
+      cancelCapture.current?.();
       for (const timer of timers.values()) {
         window.clearTimeout(timer);
       }
@@ -351,7 +358,7 @@ export function App() {
 
     const video = camera.videoRef.current;
     const frozenCanvas = frozenCanvasRef.current;
-    if (!video || !frozenCanvas || !video.videoWidth || !video.videoHeight) {
+    if (!video || !frozenCanvas || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
       showToast('Aguarde a imagem da câmera estabilizar', 'warning', 2200);
       return;
     }
@@ -366,21 +373,27 @@ export function App() {
     frozenCanvas.height = srcH;
     const ctx = frozenCanvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) {
+      showToast('Não foi possível capturar a imagem. Tente novamente.', 'error');
       setIsCounting(false);
       return;
     }
 
-    ctx.drawImage(video, 0, 0, srcW, srcH);
+    try {
+      ctx.drawImage(video, 0, 0, srcW, srcH);
+    } catch {
+      setIsCounting(false);
+      showToast('Aguarde a câmera estabilizar e tente novamente', 'warning');
+      return;
+    }
     video.pause();
     setIsFrozen(true);
 
-    // Run high-precision color-agnostic detection right AFTER freezing
-    window.requestAnimationFrame(() => {
-      try {
-        const imgData = ctx.getImageData(0, 0, srcW, srcH);
-        const result = detectFrame(imgData, OPTIMAL_VISION, OPTIMAL_RULES);
-        autoSnapshotsRef.current.clear();
-        setFrozenFrame(result);
+    cancelCapture.current = analyzeCapture(
+      ctx,
+      (result) => {
+        setIsCounting(false);
+        setCapture(result);
+        setReviewTiles(result.tiles);
         setSelectedTileId(null);
 
         if (result.tileCount === 0) {
@@ -399,13 +412,14 @@ export function App() {
             2600
           );
         }
-      } catch {
+      },
+      () => {
+        clearFrozenMemory();
+        void video.play().catch(() => undefined);
         feedbackError(FEEDBACK_OPTS);
-        showToast('Erro ao analisar o quadro congelado', 'error', 2800);
-      } finally {
-        setIsCounting(false);
+        showToast('Erro ao analisar o quadro. Tente novamente.', 'error', 2800);
       }
-    });
+    );
   }, [camera, clearFrozenMemory, isFrozen, showToast]);
 
   // Action 3: Somar rodada (soma ao placar, avança rodada 1..13, fecha a câmera e apaga frame!)
@@ -475,72 +489,36 @@ export function App() {
     [frozenFrame, isFrozen, isMirrored]
   );
 
-  // Manual quick override on frozen frame
-  const handleOverrideTile = useCallback(
-    (id: number, sideA: number, sideB: number) => {
-      feedbackTap(FEEDBACK_OPTS);
-      setFrozenFrame((prev) => {
-        if (!prev) return prev;
-        const existing = prev.tiles.find((t) => t.id === id);
-        if (existing && !existing.manualOverride && !autoSnapshotsRef.current.has(id)) {
-          autoSnapshotsRef.current.set(id, {
-            sideA: existing.sideA,
-            sideB: existing.sideB,
-            isUncertain: existing.isUncertain,
-            confidence: existing.confidence,
-          });
-        }
-        const tiles = prev.tiles.map((t) => {
-          if (t.id !== id) return t;
-          const scored = scoreTile(sideA, sideB, OPTIMAL_RULES);
-          return {
-            ...t,
-            sideA,
-            sideB,
-            points: scored.points,
-            isDoubleBlank: scored.isDoubleBlank,
-            isUncertain: false,
-            confidence: 1,
-            manualOverride: true,
-          };
-        });
-        const summary = summarizeTiles(tiles, OPTIMAL_RULES);
-        return { ...prev, tiles, ...summary };
-      });
-    },
-    []
-  );
+  const handleOverrideTile = (id: number, sideA: number, sideB: number) => {
+    feedbackTap(FEEDBACK_OPTS);
+    setReviewTiles(prev => prev.map(tile => tile.id === id
+      ? { ...tile, sideA, sideB, isUncertain: false, confidence: 1, manualOverride: true }
+      : tile));
+  };
 
-  const handleClearOverride = useCallback(
-    (id: number) => {
-      feedbackClear(FEEDBACK_OPTS);
-      const snap = autoSnapshotsRef.current.get(id);
-      autoSnapshotsRef.current.delete(id);
-      if (!snap) return;
+  const handleClearOverride = (id: number) => {
+    const original = capture?.tiles.find(tile => tile.id === id);
+    if (!original) return;
+    setReviewTiles(prev => prev.map(tile => tile.id === id ? original : tile));
+    feedbackClear(FEEDBACK_OPTS);
+  };
 
-      setFrozenFrame((prev) => {
-        if (!prev) return prev;
-        const tiles = prev.tiles.map((t) => {
-          if (t.id !== id) return t;
-          const scored = scoreTile(snap.sideA, snap.sideB, OPTIMAL_RULES);
-          return {
-            ...t,
-            sideA: snap.sideA,
-            sideB: snap.sideB,
-            points: scored.points,
-            isDoubleBlank: scored.isDoubleBlank,
-            isUncertain: snap.isUncertain,
-            confidence: snap.confidence,
-            manualOverride: false,
-          };
-        });
-        const summary = summarizeTiles(tiles, OPTIMAL_RULES);
-        return { ...prev, tiles, ...summary };
-      });
-      showToast('Leitura automática restaurada', 'default', 1800);
-    },
-    [showToast]
-  );
+  const handleAddTile = (sideA: number, sideB: number) => {
+    // Camera IDs start at 1. Reserve negative IDs for manual additions.
+    const id = Math.min(0, ...reviewTiles.map(tile => tile.id)) - 1;
+    setReviewTiles(prev => [
+      { id, sideA, sideB, isUncertain: false, confidence: 1, manualOverride: true },
+      ...prev,
+    ]);
+    setSelectedTileId(id);
+    feedbackTap(FEEDBACK_OPTS);
+  };
+
+  const handleRemoveTile = (id: number) => {
+    setReviewTiles(prev => prev.filter(tile => tile.id !== id));
+    setSelectedTileId(null);
+    feedbackClear(FEEDBACK_OPTS);
+  };
 
   const handleResetGame = useCallback(() => {
     clearFrozenMemory();
@@ -554,43 +532,43 @@ export function App() {
   const canAddRound = isFrozen && frozenFrame !== null && !isCounting && !game.isGameOver;
   const hasDoubleBlank = (frozenFrame?.doubleBlankCount ?? 0) > 0;
 
-  const emptyTiles = useMemo(() => [], []);
-
   return (
     <div className="app-shell">
-      <div ref={stageRef} className="viewport-stage">
-        {/* Live rear camera feed */}
-        <video
-          ref={camera.videoRef}
-          className={`camera-video ${isMirrored ? 'camera-video--mirrored' : ''} ${isFrozen ? 'camera-video--frozen' : ''}`}
-          playsInline
-          muted
-          autoPlay
-          style={{
-            opacity: camera.isActive && !isFrozen ? 1 : 0,
-          }}
-        />
+      <div className="viewport-stage">
+        <div ref={stageRef} className="camera-frame">
+          {/* Live rear camera feed */}
+          <video
+            ref={camera.videoRef}
+            className={`camera-video ${isMirrored ? 'camera-video--mirrored' : ''} ${isFrozen ? 'camera-video--frozen' : ''}`}
+            playsInline
+            muted
+            autoPlay
+            style={{
+              opacity: camera.isActive && !isFrozen ? 1 : 0,
+            }}
+          />
 
-        {/* Volatile in-memory frozen frame canvas (cleared immediately after summing/closing) */}
-        <canvas
-          ref={frozenCanvasRef}
-          className={`frozen-canvas ${isMirrored ? 'camera-video--mirrored' : ''}`}
-          style={{
-            opacity: isFrozen ? 1 : 0,
-          }}
-          aria-hidden="true"
-        />
+          {/* Volatile in-memory frozen frame canvas (cleared immediately after summing/closing) */}
+          <canvas
+            ref={frozenCanvasRef}
+            className={`frozen-canvas ${isMirrored ? 'camera-video--mirrored' : ''}`}
+            style={{
+              opacity: isFrozen ? 1 : 0,
+            }}
+            aria-hidden="true"
+          />
 
-        {/* AR detection overlay (interactive tap-to-adjust when frozen) */}
-        <canvas
-          ref={overlayCanvasRef}
-          className="overlay-canvas"
-          onPointerDown={handleOverlayTap}
-          style={{
-            pointerEvents: isFrozen && frozenFrame && frozenFrame.tileCount > 0 ? 'auto' : 'none',
-            cursor: isFrozen && frozenFrame && frozenFrame.tileCount > 0 ? 'pointer' : 'default',
-          }}
-        />
+          {/* AR detection overlay (interactive tap-to-adjust when frozen) */}
+          <canvas
+            ref={overlayCanvasRef}
+            className="overlay-canvas"
+            onPointerDown={handleOverlayTap}
+            style={{
+              pointerEvents: isFrozen && frozenFrame && frozenFrame.tileCount > 0 ? 'auto' : 'none',
+              cursor: isFrozen && frozenFrame && frozenFrame.tileCount > 0 ? 'pointer' : 'default',
+            }}
+          />
+        </div>
 
         {/* Clean calm espresso idle screen when camera is OFF */}
         {!camera.isActive && !camera.isStarting && (
@@ -618,7 +596,7 @@ export function App() {
               </div>
             )}
             <p className="idle-stage__privacy">
-              Nenhuma foto é guardada · Sem login ou dados pessoais
+              Fotos processadas no celular · Sem login · v5
             </p>
           </div>
         )}
@@ -684,7 +662,7 @@ export function App() {
           <div className="frozen-summary-bar" role="status" aria-live="polite">
             <div className={`frozen-summary-pill ${hasDoubleBlank ? 'frozen-summary-pill--gold' : ''}`}>
               <span className="frozen-summary-pill__label">
-                {isCounting ? 'Contando…' : 'Nesta rodada'}
+                Nesta rodada
               </span>
               <strong className="frozen-summary-pill__score tabular-nums">
                 {roundTotal} pts
@@ -699,26 +677,24 @@ export function App() {
                   </>
                 )}
               </span>
-              {frozenFrame.tileCount > 0 && (
-                <button
-                  id="btn-review-tiles"
-                  type="button"
-                  className="frozen-summary-pill__edit"
-                  onClick={() => {
-                    feedbackTap(FEEDBACK_OPTS);
-                    setSelectedTileId(frozenFrame.tiles[0]?.id ?? null);
-                    setIsTileSheetOpen(true);
-                  }}
-                >
-                  Ajustar
-                </button>
-              )}
+              <button
+                id="btn-review-tiles"
+                type="button"
+                className="frozen-summary-pill__edit"
+                onClick={() => {
+                  feedbackTap(FEEDBACK_OPTS);
+                  setSelectedTileId(null);
+                  setIsTileSheetOpen(true);
+                }}
+              >
+                Ajustar
+              </button>
             </div>
           </div>
         )}
 
         {/* Toast feedback */}
-        <ToastContainer toasts={toasts} onDismiss={dismissToast} />
+        {!isTileSheetOpen && <ToastContainer toasts={toasts} onDismiss={dismissToast} />}
 
         {/* BOTTOM DOCK — EXACTLY 3 LARGE, SIMPLE, THUMB-FRIENDLY BUTTONS */}
         <nav className="simple-dock" aria-label="Controles principais">
@@ -752,7 +728,9 @@ export function App() {
               onClick={handleFreezeAndCount}
               disabled={!camera.isActive || isCounting}
             >
-              {isFrozen ? (
+              {isCounting ? (
+                <span>Contando…</span>
+              ) : isFrozen ? (
                 <>
                   <RotateCcw size={24} aria-hidden="true" />
                   <span>Nova leitura</span>
@@ -760,7 +738,7 @@ export function App() {
               ) : (
                 <>
                   <Scan size={24} aria-hidden="true" />
-                  <span>{isCounting ? 'Contando…' : 'Contar'}</span>
+                  <span>Contar</span>
                 </>
               )}
             </button>
@@ -782,7 +760,9 @@ export function App() {
         {/* Quick manual correction sheet when user taps a tile on the frozen frame */}
         {isTileSheetOpen && (
           <TileSheet
-            tiles={frozenFrame?.tiles ?? emptyTiles}
+            tiles={reviewTiles}
+            onAddTile={handleAddTile}
+            onRemoveTile={handleRemoveTile}
             selectedTileId={selectedTileId}
             doubleBlankWorth60={OPTIMAL_RULES.doubleBlankWorth60}
             onSelectTile={setSelectedTileId}

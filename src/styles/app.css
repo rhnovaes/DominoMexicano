@@ -946,6 +946,7 @@ svg {
   right: 0;
   bottom: 0;
   z-index: var(--z-sheet);
+  max-height: 86vh;
   max-height: 86dvh;
   max-width: var(--stage-max-width);
   margin: 0 auto;
@@ -2134,7 +2135,7 @@ svg {
 /* --------------------------------------------------------------------------
    14. Responsive Framing (Tablet & Desktop)
    -------------------------------------------------------------------------- */
-@media (min-width: 700px) {
+@media (min-width: 700px) and (min-height: 521px) {
   .app-shell {
     padding: var(--space-5);
   }
@@ -2605,4 +2606,71 @@ svg {
   bottom: auto;
   top: calc(var(--safe-top) + 84px);
   flex-direction: column;
+}
+
+/* Keep the full camera frame visible between the score and the controls.
+   The overlay uses the same contain transform for drawing and hit testing. */
+.camera-frame {
+  position: absolute;
+  inset: calc(var(--safe-top) + 84px) 0 calc(var(--safe-bottom) + 178px);
+}
+
+.camera-frame .camera-video,
+.camera-frame .frozen-canvas {
+  object-fit: contain;
+}
+
+.camera-frame .overlay-canvas {
+  object-fit: fill;
+}
+
+.add-tile {
+  display: flex;
+  align-items: end;
+  gap: var(--space-2);
+}
+
+.add-tile label {
+  flex: 1;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+}
+
+.add-tile select {
+  display: block;
+  margin-top: 4px;
+  width: 100%;
+  font-size: 16px;
+  padding: 0 6px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+}
+
+.add-tile select,
+.add-tile button {
+  min-height: 44px;
+}
+
+@media (max-width: 420px) {
+  .frozen-summary-pill__label { display: none; }
+  .value-stepper__row { gap: 2px; }
+  .tile-editor { padding: var(--space-2); }
+  .tile-editor__controls { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #sheet-tiles .sheet-body { padding-inline: var(--space-3); }
+  .tile-editor__preview { gap: var(--space-2); }
+}
+
+@media (orientation: landscape) and (max-height: 520px) {
+  .camera-frame { inset: 0 104px 0 112px; }
+  .simple-dock { left: auto; top: 0; width: 106px; }
+  .simple-dock__grid { grid-template-columns: 1fr; }
+  .simple-top-bar { right: auto; flex-direction: column; padding: 8px; }
+  .hud-scoreboard { min-width: 0; padding: 8px; }
+  .frozen-summary-bar { right: auto; bottom: 10px; width: 112px; padding: 4px; }
+  .frozen-summary-pill { border-radius: var(--radius-lg); padding: 8px; }
+  .frozen-summary-pill__label, .scan-frame { display: none; }
+  .big-action { min-height: 68px; }
+  .bottom-sheet { max-height: 100dvh; }
 }

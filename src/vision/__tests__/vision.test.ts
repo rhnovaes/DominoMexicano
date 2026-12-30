@@ -586,3 +586,59 @@ describe('Seam / bridge phantom rejection & duplicate tile suppression', () => {
     expect(frame.tileCount).toBeLessThanOrEqual(1);
   });
 });
+
+describe('Crowded hands on a mobile camera', () => {
+  // Approximate positions and rotations from a hand of touching dominoes.
+  const layout = [
+    [267, 256, 27, 8, 5], [520, 329, -48, 7, 8],
+    [124, 385, 0, 12, 5], [324, 384, 0, 1, 6], [644, 422, 54, 0, 0],
+    [101, 549, 89, 8, 8], [326, 482, 0, 8, 9], [578, 496, 54, 11, 11],
+    [252, 582, 0, 10, 0], [524, 588, 54, 4, 2], [451, 658, 54, 12, 12],
+    [371, 736, 48, 0, 11], [228, 737, 46, 11, 3],
+  ];
+
+  it.each([1, 0.55, 0.36])('finds each divider once at scale %s', (scale) => {
+    const buf = makeBuffer(768, 1024, [178, 174, 149]);
+    for (const [x, y, degrees, sideA, sideB] of layout) {
+      drawSynthTile(buf, {
+        cx: x * scale, cy: y * scale, angleRad: degrees * Math.PI / 180,
+        tileW: 196 * scale, tileH: 95 * scale, sideA, sideB,
+        colorA: [20, 36, 32], colorB: [32, 45, 84], glossy: true,
+      });
+    }
+    const frame = detectFrame(buf);
+    expect(frame.tileCount).toBe(layout.length);
+    for (const [x, y, , a, b] of layout) {
+      const matches = frame.tiles.filter(t => Math.hypot(t.center.x / scale - x, t.center.y / scale - y) < 8);
+      expect(matches).toHaveLength(1);
+      expect([matches[0].sideA, matches[0].sideB].sort()).toEqual([a, b].sort());
+    }
+  });
+
+  it('keeps all 40 small tiles in a tightly packed grid', () => {
+    const buf = makeBuffer(768, 1024, [170, 166, 150]);
+    for (let row = 0; row < 8; row++) {
+      for (let col = 0; col < 5; col++) {
+        drawSynthTile(buf, {
+          cx: 184 + col * 100, cy: 310 + row * 51, angleRad: 0,
+          tileW: 96, tileH: 48, sideA: row, sideB: col + 1,
+          colorA: [20, 36, 32], colorB: [32, 45, 84],
+        });
+      }
+    }
+    const frame = detectFrame(buf);
+    expect(frame.tileCount).toBe(40);
+    expect(frame.totalPoints).toBe(260);
+  });
+
+  it('counts a single edge-to-edge thin divider only once', () => {
+    const buf = makeBuffer(640, 480, [40, 40, 40]);
+    for (let y = 192; y < 288; y++) {
+      for (let x = 222; x < 418; x++) {
+        const i = (y * buf.width + x) * 4;
+        buf.data.fill(x >= 318 && x < 322 ? 10 : 247, i, i + 3);
+      }
+    }
+    expect(detectFrame(buf)).toMatchObject({ tileCount: 1, totalPoints: 60 });
+  });
+});

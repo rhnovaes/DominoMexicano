@@ -1,4 +1,4 @@
-const CACHE_NAME = 'domino-mexicano-v4';
+const CACHE_NAME = 'domino-mexicano-v5';
 const STATIC_ASSETS = [
   './',
   './index.html',
@@ -24,7 +24,7 @@ self.addEventListener('activate', (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key !== CACHE_NAME)
+            .filter((key) => key.startsWith('domino-mexicano-v') && key !== CACHE_NAME)
             .map((key) => caches.delete(key))
         )
       )
@@ -62,7 +62,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Static same-origin assets: cache first with network refresh
-  if (url.origin === self.location.origin) {
+  if (url.href.startsWith(self.registration.scope)) {
     event.respondWith(
       caches.match(request).then((cached) => {
         if (cached) return cached;
