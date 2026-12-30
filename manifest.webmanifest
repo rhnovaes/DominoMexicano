@@ -1,0 +1,22 @@
+{
+  "name": "Dominó Mexicano — Contador em Tempo Real",
+  "short_name": "Dominó Mexicano",
+  "description": "Leitor e contador em tempo real de peças de Dominó Mexicano pela câmera. Sem login, sem coleta de dados pessoais.",
+  "lang": "pt-BR",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "theme_color": "#141210",
+  "background_color": "#141210",
+  "categories": ["games", "utilities"],
+  "icons": [
+    {
+      "src": "./assets/app-icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
